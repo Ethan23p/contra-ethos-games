@@ -1,10 +1,10 @@
 # Implementation plan
 
-**The [contra-ethos games doc](https://claude.ai/artifact/14yr839S14jSc65zf1gvRj) is the authority over this file:** the current plan, Next and the specs live there. This file keeps the engineering history.
+**The specs are the authority over this file:** the [Dice Merge spec](https://claude.ai/artifact/QRSnQJdftGLfMRGVJ9PVMS) and the [Blob Merge spec](https://claude.ai/artifact/S7AQrY5WxxDhFBRrWFtrJh) say what the games are. This file holds the plan, what's next, and the engineering history.
 
 The living plan for rebuilding Dice Merge and Blob Merge in Rust + WebGPU and publishing them on contra-ethos.com. Tick steps as they land, and log decisions at the bottom.
 
-**Current phase: 5, Shared UI (later sessions).** Phases 0 to 4 are done: both games are playable end to end at play.contra-ethos.com, keep their progress, and have an in-game menu. Next: Ethan's phone pass on the overflow warning, saved games and the menu.
+**Current phase: 5, Shared UI (later sessions).** Phases 0 to 4 are done: both games are playable end to end at play.contra-ethos.com, keep their progress, and have an in-game menu. What's next is under Next, below.
 
 ## Goal state
 
@@ -100,6 +100,12 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 ### Later: Phosphor-Sand joins the platform
 A separate undertaking under the same umbrella. It's plain JS + WGSL today, so joining means porting the host to Rust/wgpu; the WGSL shaders can largely carry over. Plan it once phases 0–1 have settled the engine.
 
+## Next
+
+- [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
+- [ ] Check the loading screen and the no-WebGPU message on screen; neither has been seen yet.
+- [ ] Phase 5 design pass, when Ethan calls it.
+
 ## Open decisions
 
 None right now.
@@ -153,6 +159,11 @@ None right now.
 | 2026-10-31 | Blob saves drop merges in progress; their blobs are still touching and merge again on restore. | Keeps the format small, and a half-finished merge is the only thing lost. |
 | 2026-10-31 | Dev mode is off by default, remembered per device under one key, so it carries between games. The sandbox has no menu, so its overlay always shows. | Players get a clean game, and Ethan flips it once per device. |
 | 2026-10-31 | The contra-ethos games doc is the authority over this file and holds the specs; the old standalone spec docs point to it. | Ethan's call, matching the website's doc. |
+| 2026-10-31 | The workflow stays on `main`, and the deploy gates on tests. | PRs aren't needed while Ethan and Claude work closely. |
+| 2026-11-01 | A nova takes the last blob of a group, not of the whole field; a toggle switches back. One nova per launch, and it seeds 4 blobs per group in play. | Ethan's opening implies it. In tests, a one-colour seed of 12 chained novas until the peak reached about 2^30. |
+| 2026-11-01 | Dice keeps exp(−mass / T) as its one law; the mature draw shifts it to the board's average. | Elegant modelling over a literal power law, on Ethan's principle. The point is fairness on a mature board. |
+| 2026-11-01 | Difficulty levers are picked at random by weight, so a future lever only needs a weight. | Ethan's suggestion, and the ratio is tunable. |
 | 2026-11-01 | Blob saves move to `blob2`: games in progress on `blob1` start fresh. Dice stays `dice1`, and accepts one slot for the opening. | Blob's new state (groups, difficulty, the script) has no default worth guessing. |
 | 2026-11-01 | New groups count as in play from their first launch, entering through `Game::script`. | One path for the opening and for difficulty, and seeds can't introduce a colour before the launcher does. |
 | 2026-11-26 | The engine delivers a right-mouse press as `Input::Secondary(pos)`, outside the gesture recognizer; touch has no equivalent. | The falling-sand brush cancels a pending stamp on a right click (Ethan's design doc); other games ignore it. |
+| 2026-12-01 | The combined contra-ethos games doc is retired: each game has its own spec doc, the Overview (status, Next, decisions) moves into this file, and the Inbox is replaced by the project chat. The old doc, the standalone specs and the hosted demo are archived. | Ethan's call: the project's coordinator now does the Inbox's job, and one doc per game is easier to find. |
