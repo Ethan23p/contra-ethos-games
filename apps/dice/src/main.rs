@@ -16,7 +16,7 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use dice::{Cluster, Game, Pos, Step};
 use engine::glam::Vec2;
-use engine::{Anchor, App, Frame, Input, Menu, Reply, Screen, Shapes, Tuner, View, rgb, rgba};
+use engine::{Anchor, App, Frame, Input, Menu, Reply, Screen, Shapes, Tuner, View};
 
 use config::Config;
 use look::*;
@@ -86,7 +86,7 @@ impl DiceApp {
             best,
             persist: true,
             time: 0.0,
-            menu: Menu::new(Anchor::TOP_RIGHT, Vec2::new(-2.0, 1.75), TEXT, 0x16140f),
+            menu: Menu::new(Anchor::TOP_RIGHT, Vec2::new(-2.0, 1.75)),
         };
         // A stand-in until the first frame lays out the real screen.
         app.hud(Screen::new(Vec2::new(375.0, 812.0), 1.0));
@@ -411,7 +411,7 @@ impl App for DiceApp {
             }
             let center = layout.center(p);
             if glow > 0.0 {
-                s.rounded_rect(center, Vec2::splat(die * scale + glow), die * c.die_corner, rgba(0xffffff, 0.35))
+                s.rounded_rect(center, Vec2::splat(die * scale + glow), die * c.die_corner, rgba(SHINE, 0.35))
                     .soft(glow * 2.0);
             }
             draw_die(s, &c, center, die * scale, value, 0.0, 1.0);
@@ -434,7 +434,7 @@ impl App for DiceApp {
                             layout.center(*at),
                             Vec2::splat(size),
                             die * c.die_corner + travel,
-                            rgba(0, 0.0),
+                            rgba(INK, 0.0),
                         )
                         .outline(c.ring_width, color);
                     }
@@ -443,7 +443,7 @@ impl App for DiceApp {
                     let k = t / 0.8;
                     if k < 1.0 {
                         let p = layout.center(*at) - Vec2::new(0.0, layout.pitch * 0.6 + 8.0 * ease_out(k));
-                        s.text(p, 4.0, text, rgba(TEXT, 1.0 - k * k)).outline(0.4, rgba(0, 0.5 * (1.0 - k)));
+                        s.text(p, 4.0, text, rgba(TEXT, 1.0 - k * k)).outline(0.4, rgba(INK, 0.5 * (1.0 - k)));
                     }
                 }
                 _ => {}
@@ -522,6 +522,7 @@ fn scripted() -> DiceApp {
 }
 
 fn main() {
+    engine::palette::use_palette(PALETTE);
     #[cfg(not(target_arch = "wasm32"))]
     {
         let args: Vec<String> = std::env::args().collect();

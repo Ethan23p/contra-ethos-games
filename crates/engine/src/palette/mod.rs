@@ -18,6 +18,8 @@
 //! `light` tag, and warm or cool is a region of hue, not a tag. A new tag joins only
 //! when lightness, chroma and hue can't express something.
 
+use std::sync::{Arc, RwLock};
+
 mod chip;
 mod report;
 mod roles;
@@ -44,18 +46,35 @@ pub mod role {
     pub const DANGER: &str = "danger";
     pub const GOLD: &str = "gold";
     pub const INK: &str = "ink";
+    /// Board cells and other wells set into the background.
+    pub const CELL: &str = "cell";
+    /// Highlights: a sheen, a glint, a glow.
+    pub const SHINE: &str = "shine";
     /// A sequence: the colours of game pieces, dice values and blob groups alike.
     pub const PIECES: &str = "pieces";
 
-    pub const ALL: &[&str] = &[BACKGROUND, SURFACE, LINE, TEXT, DIM, ACCENT, DANGER, GOLD, INK, PIECES];
+    pub const ALL: &[&str] = &[BACKGROUND, SURFACE, LINE, TEXT, DIM, ACCENT, DANGER, GOLD, INK, CELL, SHINE, PIECES];
 }
 
 /// The shared role rules, compiled in.
 pub const ROLES: &str = include_str!("../../../../palettes/roles");
 
 /// Every palette shipped with the engine: (name, `.hex` text, `.tags` text).
-const BUILTIN: &[(&str, &str, &str)] =
-    &[("chasm", include_str!("../../../../palettes/chasm.hex"), include_str!("../../../../palettes/chasm.tags"))];
+/// The legacy palettes are each game's colours from before the palette system,
+/// kept so the move onto roles can be checked without a change on screen.
+const BUILTIN: &[(&str, &str, &str)] = &[
+    ("chasm", include_str!("../../../../palettes/chasm.hex"), include_str!("../../../../palettes/chasm.tags")),
+    (
+        "dice-legacy",
+        include_str!("../../../../palettes/dice-legacy.hex"),
+        include_str!("../../../../palettes/dice-legacy.tags"),
+    ),
+    (
+        "blob-legacy",
+        include_str!("../../../../palettes/blob-legacy.hex"),
+        include_str!("../../../../palettes/blob-legacy.tags"),
+    ),
+];
 
 /// The shipped palettes, parsed.
 pub fn builtin() -> Vec<Palette> {
@@ -66,6 +85,38 @@ pub fn builtin() -> Vec<Palette> {
 pub fn theme(name: &str) -> Theme {
     let palette = builtin().into_iter().find(|p| p.name == name).unwrap_or_else(|| panic!("no palette {name:?}"));
     Theme::resolve(palette, &Roles::parse(ROLES).expect("shipped roles parse"))
+}
+
+static CURRENT: RwLock<Option<Arc<Theme>>> = RwLock::new(None);
+
+/// Makes the named shipped palette the one everything draws in. Chasm until set.
+pub fn use_palette(name: &str) {
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(theme(name)));
+}
+
+/// The theme everything draws in now.
+pub fn current() -> Arc<Theme> {
+    if let Some(t) = CURRENT.read().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        return t.clone();
+    }
+    let t = Arc::new(theme("chasm"));
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(t.clone());
+    t
+}
+
+/// A role's colour in the current palette.
+pub fn color(role: &str) -> [f32; 4] {
+    current().color(role)
+}
+
+/// A role's colour in the current palette, at `alpha`.
+pub fn rgba(role: &str, alpha: f32) -> [f32; 4] {
+    current().rgba(role, alpha)
+}
+
+/// The `i`th colour of a sequence role in the current palette, wrapping.
+pub fn nth(role: &str, i: usize) -> [f32; 4] {
+    current().nth(role, i)
 }
 
 /// A colour in OKLCH: perceptual lightness 0–1, chroma 0–~0.37, hue in degrees.

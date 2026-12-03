@@ -6,29 +6,42 @@ use std::f32::consts::{PI, TAU};
 
 use blob::Rng;
 use engine::glam::Vec2;
-use engine::{Goo, Shapes, rgb, rgba};
+use engine::palette::{self, mix, role};
+use engine::{Goo, Shapes};
 
 use crate::config::Config;
 
-/// The old build's group colours: azure, emerald, crimson.
-pub const GROUP: [u32; 6] = [0x38bdf8, 0x34d399, 0xfb7185, 0xfbbf24, 0xa78bfa, 0xf97316];
-const GOLD: u32 = 0xf5c542;
-const SHINE: u32 = 0xfff6d6;
-/// Digits: a hair off pure white, so they sit on the colour instead of glaring.
-const INK: u32 = 0xfbfaf6;
-/// The digits' outline and shadow, off the peak.
-const EDGE: u32 = 0x0b0d12;
-pub const RED: u32 = 0xd9564f;
+/// The palette Blob Merge draws in. The page's `<meta name="palette">` names it too.
+pub const PALETTE: &str = "blob-legacy";
 
-pub fn blob_color(group: u8, value: u32) -> [f32; 4] {
-    // Higher values lighten toward white, a step per doubling.
-    let k = (value.max(1).ilog2() as f32 * 0.07).min(0.6);
-    let base = rgb(GROUP[group as usize % GROUP.len()]);
-    [base[0] + (1.0 - base[0]) * k, base[1] + (1.0 - base[1]) * k, base[2] + (1.0 - base[2]) * k, 1.0]
+// The roles Blob Merge draws in. Colours come from the current palette
+// (`palettes/`), never from here.
+pub const BG: &str = role::BACKGROUND;
+pub const LINE: &str = role::LINE;
+pub const DIM: &str = role::DIM;
+pub const TEXT: &str = role::TEXT;
+const GOLD: &str = role::GOLD;
+const SHINE: &str = role::SHINE;
+/// Digits.
+const INK: &str = role::TEXT;
+/// The digits' outline and shadow, off the peak.
+const EDGE: &str = role::INK;
+pub const RED: &str = role::DANGER;
+
+/// A role's colour in the current palette.
+pub fn rgb(role: &str) -> [f32; 4] {
+    palette::color(role)
 }
 
-fn mix(a: [f32; 4], b: [f32; 4], k: f32) -> [f32; 4] {
-    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
+/// A role's colour in the current palette, at `alpha`.
+pub fn rgba(role: &str, alpha: f32) -> [f32; 4] {
+    palette::rgba(role, alpha)
+}
+
+pub fn blob_color(group: u8, value: u32) -> [f32; 4] {
+    // Higher values lighten toward the text colour, a step per doubling.
+    let k = (value.max(1).ilog2() as f32 * 0.07).min(0.6);
+    mix(palette::nth(role::PIECES, group as usize), rgb(TEXT), k)
 }
 
 /// One blob as it draws this frame.
@@ -190,7 +203,7 @@ pub fn warning_ring(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, t: f32) {
     let Some(k) = warning(c, t).filter(|_| c.warn_ring > 0.0) else { return };
     let fade = ((t - c.warn_after) / 0.25).min(1.0);
     let size = r * (1.0 + (c.warn_ring_size - 1.0) * (1.0 - k));
-    s.circle(pos, size, rgba(0, 0.0)).outline(r * c.warn_ring_width, rgba(RED, c.warn_ring * fade * (0.5 + 0.5 * k)));
+    s.circle(pos, size, rgba(BG, 0.0)).outline(r * c.warn_ring_width, rgba(RED, c.warn_ring * fade * (0.5 + 0.5 * k)));
 }
 
 /// The seconds left, large over the field; each one lands bright and dims.
@@ -353,9 +366,9 @@ impl Drops {
     }
 }
 
+/// Fades a colour `k` of the way toward the dim role (an excluded or departing blob).
 pub fn grey(color: [f32; 4], k: f32) -> [f32; 4] {
-    let l = color[0] * 0.3 + color[1] * 0.59 + color[2] * 0.11;
-    mix(color, [l, l, l, color[3]], k)
+    mix(color, rgb(DIM), k)
 }
 
 pub fn gold() -> [f32; 4] {

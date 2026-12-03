@@ -20,6 +20,8 @@ accent: hue cyan, chroma high ×0.5, lightness 0.8 ×0.5
 danger: hue red, chroma high ×0.8, lightness 0.7 ×0.3
 gold: hue yellow, lightness high, chroma high ×0.5; avoid text
 ink: lightness low, chroma low ×0.3
+cell: lightness low, chroma low ×0.2; avoid background
+shine: lightness high, hue yellow ×0.3, chroma low ×0.3
 
 # Game pieces: dice values in order, blob groups with variety.
 pieces[12]: lightness 0.8 ×2, chroma high ×0.6; spread 0.3; avoid background, surface, line, text, danger, ink

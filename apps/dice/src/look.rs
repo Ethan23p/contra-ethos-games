@@ -2,17 +2,36 @@
 
 use dice::Pos;
 use engine::glam::Vec2;
-use engine::{Anchor, Screen, Shapes, View, rgb, rgba};
+use engine::palette::{self, role};
+use engine::{Anchor, Screen, Shapes, View};
 
 use crate::config::Config;
 
-pub const BG: u32 = 0x0a0908;
-pub const LINE: u32 = 0x3c3a37;
-pub const CELL: u32 = 0x0f0e0d;
-pub const DIM: u32 = 0x948d81;
-pub const TEXT: u32 = 0xf4f1ec;
-pub const ACCENT: u32 = 0x5b8ef2;
-pub const RED: u32 = 0xd9564f;
+/// The palette Dice Merge draws in. The page's `<meta name="palette">` names it too.
+pub const PALETTE: &str = "dice-legacy";
+
+// The roles Dice Merge draws in. Colours come from the current palette
+// (`palettes/`), never from here.
+pub const BG: &str = role::BACKGROUND;
+pub const LINE: &str = role::LINE;
+pub const CELL: &str = role::CELL;
+pub const SURFACE: &str = role::SURFACE;
+pub const DIM: &str = role::DIM;
+pub const TEXT: &str = role::TEXT;
+pub const ACCENT: &str = role::ACCENT;
+pub const RED: &str = role::DANGER;
+pub const INK: &str = role::INK;
+pub const SHINE: &str = role::SHINE;
+
+/// A role's colour in the current palette.
+pub fn rgb(role: &str) -> [f32; 4] {
+    palette::color(role)
+}
+
+/// A role's colour in the current palette, at `alpha`.
+pub fn rgba(role: &str, alpha: f32) -> [f32; 4] {
+    palette::rgba(role, alpha)
+}
 
 /// The board in world units. The screen fits the board as large as it can
 /// go, and the staging area takes the space under it (see `Hud`).
@@ -24,27 +43,10 @@ pub const GAP: f32 = 0.75;
 /// A cluster spans at most this many cells, in any rotation.
 const CLUSTER_SPAN: f32 = 3.0;
 
+/// A die's face: the palette's piece colours in order of value, wrapping past
+/// the end of the sequence.
 pub fn die_color(value: u32) -> [f32; 4] {
-    const BASE: [u32; 6] = [0xcac4b8, 0x5b8ef2, 0x57b56a, 0xe8a23c, 0xd9564f, 0x9c6fd6];
-    match value {
-        1..=6 => rgb(BASE[value as usize - 1]),
-        _ => hsl(((value - 1) * 47 % 360) as f32, 0.55, 0.52),
-    }
-}
-
-fn hsl(h: f32, s: f32, l: f32) -> [f32; 4] {
-    let c = (1.0 - (2.0 * l - 1.0).abs()) * s;
-    let x = c * (1.0 - ((h / 60.0) % 2.0 - 1.0).abs());
-    let (r, g, b) = match (h / 60.0) as u32 {
-        0 => (c, x, 0.0),
-        1 => (x, c, 0.0),
-        2 => (0.0, c, x),
-        3 => (0.0, x, c),
-        4 => (x, 0.0, c),
-        _ => (c, 0.0, x),
-    };
-    let m = l - c * 0.5;
-    [r + m, g + m, b + m, 1.0]
+    palette::nth(role::PIECES, value.max(1) as usize - 1)
 }
 
 pub fn with_alpha(mut color: [f32; 4], alpha: f32) -> [f32; 4] {
@@ -68,20 +70,20 @@ fn pips(value: u32) -> &'static [(f32, f32)] {
 /// A die of `size` (its side, world units): pips up to 6, digits from 7.
 pub fn draw_die(s: &mut Shapes, c: &Config, center: Vec2, size: f32, value: u32, angle: f32, alpha: f32) {
     let corner = size * c.die_corner;
-    s.rounded_rect(center + Vec2::new(0.0, size * 0.08), Vec2::splat(size), corner, rgba(0, 0.35 * alpha))
+    s.rounded_rect(center + Vec2::new(0.0, size * 0.08), Vec2::splat(size), corner, rgba(INK, 0.35 * alpha))
         .soft(size * 0.15)
         .rotate(angle);
     s.rounded_rect(center, Vec2::splat(size), corner, with_alpha(die_color(value), alpha))
-        .outline(size * 0.045, rgba(0, 0.18 * alpha))
+        .outline(size * 0.045, rgba(INK, 0.18 * alpha))
         .rotate(angle);
-    let ink = rgba(0, 0.68 * alpha);
+    let ink = rgba(INK, 0.68 * alpha);
     if value <= 6 {
         let r = Vec2::from_angle(angle);
         for &(x, y) in pips(value) {
             s.circle(center + r.rotate(Vec2::new(x, y) * size * 0.25), size * c.pip_size * 0.5, ink);
         }
     } else {
-        s.text(center, size * 0.42, &value.to_string(), rgba(0, 0.72 * alpha)).rotate(angle);
+        s.text(center, size * 0.42, &value.to_string(), rgba(INK, 0.72 * alpha)).rotate(angle);
     }
 }
 
@@ -123,7 +125,7 @@ impl Layout {
     }
 
     pub fn draw(&self, s: &mut Shapes) {
-        s.rounded_rect(BOARD_CENTER + Vec2::new(0.0, 3.0), Vec2::splat(BOARD_SIDE), 2.5, rgba(0, 0.5)).soft(8.0);
+        s.rounded_rect(BOARD_CENTER + Vec2::new(0.0, 3.0), Vec2::splat(BOARD_SIDE), 2.5, rgba(INK, 0.5)).soft(8.0);
         s.rounded_rect(BOARD_CENTER, Vec2::splat(BOARD_SIDE), 2.5, rgb(LINE));
         for y in 0..self.n as i32 {
             for x in 0..self.n as i32 {
@@ -234,9 +236,9 @@ impl Hud {
     pub fn game_over(&self, s: &mut Shapes, score: f64) {
         let sc = &self.screen;
         s.view = View::PIXELS;
-        s.rect(sc.at(Anchor::CENTER, Vec2::ZERO), sc.size, rgba(0x050403, 0.82));
+        s.rect(sc.at(Anchor::CENTER, Vec2::ZERO), sc.size, rgba(INK, 0.82));
         let c = self.view.to_screen(Vec2::new(0.0, -10.0));
-        s.rounded_rect(c, Vec2::new(sc.em(15.0), sc.em(9.5)), sc.em(1.0), rgb(0x16140f)).outline(sc.em(0.1), rgb(LINE));
+        s.rounded_rect(c, Vec2::new(sc.em(15.0), sc.em(9.5)), sc.em(1.0), rgb(SURFACE)).outline(sc.em(0.1), rgb(LINE));
         s.text(c - Vec2::new(0.0, sc.em(2.6)), sc.em(1.6), "Game over", text_color(1.0));
         s.text(c + Vec2::new(0.0, sc.em(0.2)), sc.em(2.2), &format!("{}", score.round()), rgb(ACCENT));
         s.text(c + Vec2::new(0.0, sc.em(2.9)), sc.em(0.8), "TAP TO PLAY AGAIN", rgb(DIM));

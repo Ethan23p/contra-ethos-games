@@ -1,0 +1,12 @@
+# Blob Merge's colours from before the palette system, every role it uses pinned,
+# so the move onto roles changes nothing on screen.
+pin background 1
+pin surface 2
+pin line 3
+pin dim 4
+pin text 5
+pin danger 6
+pin gold 7
+pin shine 8
+pin ink 9
+pin pieces 10 11 12 13 14 15

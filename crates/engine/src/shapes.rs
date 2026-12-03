@@ -98,7 +98,7 @@ pub struct Shapes {
 impl Default for Shapes {
     fn default() -> Self {
         Self {
-            clear: rgb(0x111111),
+            clear: crate::palette::color(crate::palette::role::BACKGROUND),
             view: View::PIXELS,
             instances: Vec::new(),
             goo_instances: Vec::new(),
@@ -199,6 +199,11 @@ impl Styled<'_> {
     pub fn outline(self, width: f32, color: [f32; 4]) -> Self {
         for i in self.items.iter_mut() {
             i.outline_width = width * self.scale;
+            if i.sdf_scale > 0.0 {
+                // A glyph's distance field reaches only so far past its edge; an
+                // outline wider than that hits the glyph's box and draws it.
+                i.outline_width = i.outline_width.min(i.sdf_scale * TEXT_OUTLINE_REACH);
+            }
             i.outline = color;
         }
         self
@@ -238,7 +243,12 @@ impl Styled<'_> {
     }
 }
 
-/// An opaque sRGB colour from a hex literal, e.g. `rgb(0xe8c547)`.
+/// The widest text outline, as a fraction of a glyph's `sdf_scale` (twice the
+/// distance field's reach): most of the reach, leaving room for the edge's ramp.
+const TEXT_OUTLINE_REACH: f32 = 0.4;
+
+/// An opaque sRGB colour from a hex value. Games take colours from
+/// [`crate::palette`] by role instead; this is how a palette turns hex into colour.
 pub fn rgb(hex: u32) -> [f32; 4] {
     rgba(hex, 1.0)
 }
@@ -472,8 +482,19 @@ mod tests {
     #[test]
     fn styling_reaches_every_glyph() {
         let mut s = Shapes::default();
-        s.text(Vec2::ZERO, 20.0, "128", rgb(0xffffff)).outline(2.0, rgb(0));
+        s.text(Vec2::ZERO, 20.0, "128", [1.0; 4]).outline(2.0, [0.0, 0.0, 0.0, 1.0]);
         assert_eq!(s.instances.len(), 3);
         assert!(s.instances.iter().all(|i| i.outline_width == 2.0 && i.sdf_scale > 0.0));
+    }
+
+    /// An outline past the distance field's reach drew each glyph's box (seen on
+    /// three-digit blobs in the palette gallery); it's held to the reach instead.
+    #[test]
+    fn text_outlines_stay_within_the_glyph_reach() {
+        let mut s = Shapes::default();
+        s.text(Vec2::ZERO, 20.0, "256", [1.0; 4]).outline(9.0, [0.0, 0.0, 0.0, 1.0]);
+        assert!(s.instances.iter().all(|i| i.outline_width <= i.sdf_scale * TEXT_OUTLINE_REACH));
+        s.rect(Vec2::ZERO, Vec2::splat(4.0), [1.0; 4]).outline(9.0, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(s.instances.last().unwrap().outline_width, 9.0);
     }
 }

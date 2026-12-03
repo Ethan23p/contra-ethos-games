@@ -107,7 +107,10 @@ fn roles_avoid_what_others_took() {
         let theme = Theme::resolve(p, &roles());
         let bg = theme.picks(role::BACKGROUND)[0];
         assert_ne!(theme.picks(role::SURFACE)[0], bg);
-        assert!(!theme.picks(role::PIECES).contains(&theme.picks(role::DANGER)[0]) || theme.palette.name == "mono");
+        // Pins are taste over rule: a legacy palette may reuse a colour on purpose.
+        if !theme.pinned(role::PIECES) && theme.palette.name != "mono" {
+            assert!(!theme.picks(role::PIECES).contains(&theme.picks(role::DANGER)[0]));
+        }
     }
 }
 
@@ -145,4 +148,114 @@ fn report_is_current() {
             "{path} is stale: run `cargo run -p engine --example palette-report`"
         );
     }
+}
+
+/// Hex colours in `text`: `0x` or `#` and exactly six hex digits, or `#` and three.
+fn hex_colours(text: &str) -> Vec<String> {
+    let b = text.as_bytes();
+    let hexdig = |i: usize| b.get(i).is_some_and(|c| c.is_ascii_hexdigit());
+    let word = |i: usize| b.get(i).is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_');
+    let mut found = Vec::new();
+    for i in 0..b.len() {
+        let start = if b[i] == b'#' {
+            i + 1
+        } else if b[i] == b'0' && b.get(i + 1) == Some(&b'x') && !word(i.wrapping_sub(1)) {
+            i + 2
+        } else {
+            continue;
+        };
+        let n = (start..).take_while(|&j| hexdig(j)).count();
+        let six = n == 6 && !word(start + 6);
+        let three = b[i] == b'#' && n == 3 && !word(start + 3);
+        if six || three {
+            found.push(text[i..start + n].to_string());
+        }
+    }
+    found
+}
+
+fn files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let name = entry.file_name();
+        if path.is_dir() {
+            if name != "target" && name != "dist" && !name.to_string_lossy().starts_with('.') {
+                files(&path, out);
+            }
+        } else if path.extension().is_some_and(|e| e == "rs" || e == "wgsl" || e == "html") {
+            out.push(path);
+        }
+    }
+}
+
+/// Every colour comes from `palettes/` through a role. Code may not name a hex
+/// colour (the palette module itself aside); a page's CSS may use only colours of
+/// the palette its `<meta name="palette">` names, whose background it must match,
+/// and an app's code must draw in that same palette.
+#[test]
+fn colours_live_only_in_palettes() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let mut all = Vec::new();
+    for dir in ["crates", "apps", "web"] {
+        files(&root.join(dir), &mut all);
+    }
+    let own = root.join("crates/engine/src/palette");
+    let mut problems = Vec::new();
+    for path in all {
+        let rel = path.strip_prefix(&root).unwrap_or(&path).display().to_string().replace('\\', "/");
+        let text = std::fs::read_to_string(&path).unwrap();
+        if path.starts_with(&own) {
+            continue;
+        }
+        let found = hex_colours(&text);
+        if !rel.ends_with(".html") {
+            if !found.is_empty() {
+                problems.push(format!("{rel}: raw colours {found:?}; use a role from engine::palette"));
+            }
+            continue;
+        }
+        if found.is_empty() {
+            continue;
+        }
+        let Some(name) = text.split("<meta name=\"palette\" content=\"").nth(1).and_then(|r| r.split('"').next())
+        else {
+            problems.push(format!("{rel}: has colours but no <meta name=\"palette\">"));
+            continue;
+        };
+        if !builtin().iter().any(|p| p.name == name) {
+            problems.push(format!("{rel}: no palette {name:?}"));
+            continue;
+        }
+        let t = theme(name);
+        let roles: Vec<u32> =
+            t.roles.rules.iter().flat_map(|r| t.picks(&r.name).iter().map(|&i| t.palette.swatches[i].hex)).collect();
+        for c in &found {
+            let hex = u32::from_str_radix(c.trim_start_matches('#'), 16).unwrap_or(u32::MAX);
+            if c.len() != 7 || !roles.contains(&hex) {
+                problems.push(format!("{rel}: {c} isn't a role colour of {name}"));
+            }
+        }
+        if let Some(bg) = text.split("background: ").nth(1).and_then(|r| r.get(..7))
+            && bg != format!("#{:06x}", t.hex(role::BACKGROUND))
+        {
+            problems.push(format!("{rel}: page background {bg} isn't {name}'s background role"));
+        }
+        if let Some(app) = rel.strip_prefix("apps/").and_then(|r| r.strip_suffix("/index.html")) {
+            let mut srcs = Vec::new();
+            files(&root.join("apps").join(app).join("src"), &mut srcs);
+            let code: String = srcs.iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
+            let names_it = code.contains(&format!("\"{name}\""));
+            let gallery = app == "palette" && name == "chasm";
+            if !names_it && !gallery {
+                problems.push(format!("{rel}: the page says {name:?} but apps/{app}/src never names it"));
+            }
+        }
+    }
+    assert!(problems.is_empty(), "colours outside palettes/:\n{}", problems.join("\n"));
+}
+
+#[test]
+fn hex_colours_finds_colours_only() {
+    let found = hex_colours("rgb(0x5fc9e7) 0x3ff 0x9e3779b9 a0x123456 #abc #32313b; #no-webgpu c0ffee");
+    assert_eq!(found, ["0x5fc9e7", "#abc", "#32313b"]);
 }

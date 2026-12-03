@@ -14,15 +14,10 @@ use std::collections::HashMap;
 
 use blob::{Event, Game, Rng};
 use engine::glam::Vec2;
-use engine::{Anchor, App, Frame, Input, Menu, Phase, Reply, Screen, Shapes, Tuner, View, rgb, rgba};
+use engine::{Anchor, App, Frame, Input, Menu, Phase, Reply, Screen, Shapes, Tuner, View};
 
 use config::Config;
-use look::{Birth, Drawn, Drops, RED};
-
-const BG: u32 = 0x08090c;
-const LINE: u32 = 0x2c2f38;
-const DIM: u32 = 0x8b8f9c;
-const TEXT: u32 = 0xf2f4f8;
+use look::{BG, Birth, DIM, Drawn, Drops, LINE, RED, TEXT, rgb, rgba};
 
 /// Height of the band at the top, in ems.
 const BAND: f32 = 3.5;
@@ -114,7 +109,7 @@ impl BlobApp {
             born: HashMap::new(),
             drops: Drops(Vec::new()),
             fx: Rng::new(seed ^ 0x5eed),
-            menu: Menu::new(Anchor::TOP, Vec2::new(0.0, 1.75), TEXT, 0x16181f),
+            menu: Menu::new(Anchor::TOP, Vec2::new(0.0, 1.75)),
             persist: false,
             saved: 0.0,
         };
@@ -302,12 +297,12 @@ impl App for BlobApp {
         let r = c.radius;
 
         // Ring, rim and the aim line.
-        s.circle(centre, c.ring, rgba(0, 0.0)).outline(1.5, rgb(LINE));
+        s.circle(centre, c.ring, rgba(BG, 0.0)).outline(1.5, rgb(LINE));
         // The rim warms and thickens as a blob outside it runs down the grace.
         let danger = self.game.danger();
         let pulse = 0.5 + 0.5 * (self.time * (4.0 + 8.0 * danger)).sin();
         let warn = if danger > 0.0 { 0.35 + 0.65 * danger * (0.6 + 0.4 * pulse) } else { 0.25 };
-        s.circle(centre, c.rim, rgba(0, 0.0)).outline(1.0 + 3.0 * danger, rgba(RED, warn));
+        s.circle(centre, c.rim, rgba(BG, 0.0)).outline(1.0 + 3.0 * danger, rgba(RED, warn));
         let dir = Vec2::from_angle(self.aim);
         let launcher = centre + dir * c.ring;
         for i in 1..9 {
@@ -332,19 +327,19 @@ impl App for BlobApp {
                     let fade = 1.0 - k;
                     let mut glow = color;
                     glow[3] = 0.35 * fade * fade;
-                    s.circle(at, size * (1.0 + 0.9 * ease), rgba(0, 0.0))
+                    s.circle(at, size * (1.0 + 0.9 * ease), rgba(BG, 0.0))
                         .outline(drawn * 0.22 * fade + 0.5, glow)
                         .soft(drawn * 0.18);
                 }
                 Flash::Nova { at, .. } => {
                     let fade = 1.0 - k;
                     let gold = look::gold();
-                    s.circle(at, drawn * (1.0 + 11.0 * ease), rgba(0, 0.0))
+                    s.circle(at, drawn * (1.0 + 11.0 * ease), rgba(BG, 0.0))
                         .outline(drawn * 0.3 * fade + 0.5, [gold[0], gold[1], gold[2], 0.7 * fade])
                         .soft(drawn * 0.25);
                     let k2 = ((now - t - 0.12) / 1.2).clamp(0.0, 1.0);
                     let ease2 = 1.0 - (1.0 - k2).powi(3);
-                    s.circle(at, drawn * (1.0 + 7.0 * ease2), rgba(0, 0.0)).outline(1.5, rgba(TEXT, 0.5 * (1.0 - k2)));
+                    s.circle(at, drawn * (1.0 + 7.0 * ease2), rgba(BG, 0.0)).outline(1.5, rgba(TEXT, 0.5 * (1.0 - k2)));
                     // A flash where the last blob was.
                     let f = ((now - t) / 0.3).min(1.0);
                     let shine = look::shine();
@@ -482,6 +477,7 @@ fn fresh_seed() -> u64 {
 }
 
 fn main() {
+    engine::palette::use_palette(look::PALETTE);
     #[cfg(not(target_arch = "wasm32"))]
     {
         let args: Vec<String> = std::env::args().collect();

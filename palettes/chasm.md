@@ -46,6 +46,8 @@ Each role's colour, its fit (0–1) and the next best, under the rule shown.
 | danger | magenta-72 `#ff5dcc` | 0.59 | orange-79 0.51, magenta-64 0.44 | `hue red, chroma high ×0.8, lightness 0.7 ×0.3` |
 | gold | yellow-97 `#fdfe89` | 0.75 | yellow-90 0.57, green-82 0.48 | `hue yellow, lightness high, chroma high ×0.5; avoid text` |
 | ink | grey-32 `#32313b` | 0.74 | violet-38 0.65, violet-42 0.61 | `lightness low, chroma low ×0.3` |
+| cell | violet-38 `#463c5e` | 0.64 | violet-42 0.60, violet-44 0.58 | `lightness low, chroma low ×0.2; avoid background` |
+| shine | grey-100 `#ffffff` | 0.81 | yellow-97 0.81, yellow-90 0.77 | `lightness high, hue yellow ×0.3, chroma low ×0.3` |
 
 ## Sequence: pieces
 

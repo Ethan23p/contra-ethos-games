@@ -100,7 +100,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 ### Palette system ([plan](https://claude.ai/artifact/FHmFn6Yzv3V6QN2tVoSqis))
 Every colour comes from a palette through a role, so a whole palette swaps by dropping in a `.hex`. Palettes live in `palettes/`; the module is `engine::palette`.
 - [x] 1. Palette engine and gallery: parse Lospec `.hex`, OKLCH names and tag scores, the role rules (`palettes/roles`), pins and nicknames (`<name>.tags`), the colour chip, the generated report (`palettes/chasm.md`) and the gallery at `/palette/` (`apps/palette`). **Checkpoint:** Ethan looks at the gallery and we align names, tags and roles.
-- [ ] 2. Migrate every colour in the merge games, the engine menu, the config panel, the sandbox and the loading pages onto roles, using a palette of today's colours so nothing changes on screen. Add the "no raw hex outside `palettes/`" test.
+- [x] 2. Every colour in the merge games, the engine menu, the sandbox, the loading pages and the site index is on roles. Each game draws in a legacy palette of its old colours (`dice-legacy`, `blob-legacy`, every role pinned), so nothing changes on screen; `colours_live_only_in_palettes` fails on any hex colour outside `palettes/`, and checks each page's `<meta name="palette">`. New roles: `cell` and `shine`. The config panel's egui colours move in step 3.
 - [ ] 3. Palette picker and role pins in the config panel.
 - [ ] 4. Switch to Chasm; screenshots, then tuning on Ethan's phone.
 - [ ] 5. Record it in both spec docs; leave falling-entropy-engine a written scaffold (no code) for joining later.
@@ -113,7 +113,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 
 ## Next
 
-- [ ] Palette system: Ethan reviews the gallery at `/palette/` (step 1's checkpoint), then step 2, the migration.
+- [ ] Palette system: Ethan reviews the gallery at `/palette/` (step 1's checkpoint): names, roles, and the piece order. Then step 3, the palette picker in the config panel.
 - [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
 - [ ] Check the loading screen and the no-WebGPU message on screen; neither has been seen yet.
 - [ ] Phase 5 design pass, when Ethan calls it.
