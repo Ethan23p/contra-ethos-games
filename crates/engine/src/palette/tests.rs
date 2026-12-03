@@ -259,3 +259,16 @@ fn hex_colours_finds_colours_only() {
     let found = hex_colours("rgb(0x5fc9e7) 0x3ff 0x9e3779b9 a0x123456 #abc #32313b; #no-webgpu c0ffee");
     assert_eq!(found, ["0x5fc9e7", "#abc", "#32313b"]);
 }
+
+#[test]
+fn pins_set_live_and_copy_as_tags_lines() {
+    use_palette("chasm");
+    let before = current().swatch(role::DANGER).index;
+    let teal = current().palette.find("teal-72").unwrap();
+    set_pin(role::DANGER, Some(vec![teal]));
+    assert_eq!(current().swatch(role::DANGER).name, "teal-72");
+    assert_eq!(pins_text(), "pin danger teal-72");
+    set_pin(role::DANGER, None);
+    assert_eq!(current().swatch(role::DANGER).index, before);
+    assert_eq!(pins_text(), "");
+}

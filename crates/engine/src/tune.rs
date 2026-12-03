@@ -345,13 +345,13 @@ impl<C: Tunable> Config for Tuner<C> {
                 if field.group != group {
                     group = field.group;
                     ui.add_space(6.0);
-                    ui.label(RichText::new(group.to_uppercase()).small().color(DIM));
+                    ui.label(RichText::new(group.to_uppercase()).small().color(dim()));
                 }
                 let out = card(ui, field, current, Some((&profile.name, &mut profile.values)), Some(&mut pinned[i]));
                 pins_changed |= out.pin_toggled;
             }
             if *pinned_only && !pinned.iter().any(|&p| p) {
-                ui.label(RichText::new("Nothing pinned.").color(DIM));
+                ui.label(RichText::new("Nothing pinned.").color(dim()));
             }
             ui.add_space(8.0);
         });
@@ -369,7 +369,7 @@ impl<C: Tunable> Config for Tuner<C> {
 
         // Profile selector: tap to open the list, pick one or start a new one.
         if self.picking {
-            egui::Frame::new().fill(CARD).corner_radius(8.0).inner_margin(6.0).show(ui, |ui| {
+            egui::Frame::new().fill(card_fill()).corner_radius(8.0).inner_margin(6.0).show(ui, |ui| {
                 ui.set_width(ui.available_width());
                 for i in 0..self.profiles.len() {
                     let p = &self.profiles[i];
@@ -468,7 +468,7 @@ impl<C: Tunable> Config for Tuner<C> {
         if let Some((text, at)) = &self.notice
             && ui.ctx().input(|i| i.time) - at < 6.0
         {
-            ui.add(egui::Label::new(RichText::new(text).small().color(DIM)).wrap());
+            ui.add(egui::Label::new(RichText::new(text).small().color(dim())).wrap());
         }
         if dirty {
             self.save();
@@ -498,9 +498,18 @@ impl<C: Tunable> Config for Tuner<C> {
     }
 }
 
-const CARD: Color32 = Color32::from_rgba_premultiplied(30, 30, 34, 235);
-const DIM: Color32 = Color32::from_rgb(150, 145, 135);
-const ACCENT: Color32 = Color32::from_rgb(91, 142, 242);
+// The panel's colours, from the current palette's roles.
+fn card_fill() -> Color32 {
+    crate::palette::egui_color(crate::palette::role::SURFACE, 0.92)
+}
+
+fn dim() -> Color32 {
+    crate::palette::egui_color(crate::palette::role::DIM, 1.0)
+}
+
+fn accent() -> Color32 {
+    crate::palette::egui_color(crate::palette::role::ACCENT, 1.0)
+}
 
 struct CardOut {
     pin_toggled: bool,
@@ -516,40 +525,44 @@ fn card<C>(
     pinned: Option<&mut bool>,
 ) -> CardOut {
     let mut out = CardOut { pin_toggled: false };
-    egui::Frame::new().fill(CARD).corner_radius(10.0).inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
-        ui.set_width(ui.available_width());
-        ui.horizontal(|ui| {
-            // Values first, from the right; the label takes what's left and
-            // truncates rather than running under them.
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if let Some(pinned) = pinned
-                    && pin_button(ui, *pinned).clicked()
-                {
-                    *pinned = !*pinned;
-                    out.pin_toggled = true;
-                }
-                // The selected profile's value in brackets; tap it to use it.
-                if let Some((name, values)) = profile {
-                    let theirs = field.get(values);
-                    let differs = (field.get(current) - theirs).abs() > 1e-4 * theirs.abs().max(1.0);
-                    let text = RichText::new(format!("({})", field.show(theirs))).color(DIM);
-                    if differs {
-                        let tip = format!("The value in {name}. Tap to use it.");
-                        if ui.add(egui::Button::new(text).frame(false)).on_hover_text(tip).clicked() {
-                            field.set(current, theirs);
-                        }
-                    } else {
-                        ui.label(text).on_hover_text(format!("Same as {name}."));
+    egui::Frame::new().fill(card_fill()).corner_radius(10.0).inner_margin(egui::Margin::symmetric(10, 8)).show(
+        ui,
+        |ui| {
+            ui.set_width(ui.available_width());
+            ui.horizontal(|ui| {
+                // Values first, from the right; the label takes what's left and
+                // truncates rather than running under them.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if let Some(pinned) = pinned
+                        && pin_button(ui, *pinned).clicked()
+                    {
+                        *pinned = !*pinned;
+                        out.pin_toggled = true;
                     }
-                }
-                ui.label(RichText::new(field.show(field.get(current))).color(ACCENT));
-                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                    ui.add(egui::Label::new(RichText::new(field.label).strong()).truncate()).on_hover_text(field.label);
+                    // The selected profile's value in brackets; tap it to use it.
+                    if let Some((name, values)) = profile {
+                        let theirs = field.get(values);
+                        let differs = (field.get(current) - theirs).abs() > 1e-4 * theirs.abs().max(1.0);
+                        let text = RichText::new(format!("({})", field.show(theirs))).color(dim());
+                        if differs {
+                            let tip = format!("The value in {name}. Tap to use it.");
+                            if ui.add(egui::Button::new(text).frame(false)).on_hover_text(tip).clicked() {
+                                field.set(current, theirs);
+                            }
+                        } else {
+                            ui.label(text).on_hover_text(format!("Same as {name}."));
+                        }
+                    }
+                    ui.label(RichText::new(field.show(field.get(current))).color(accent()));
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(egui::Label::new(RichText::new(field.label).strong()).truncate())
+                            .on_hover_text(field.label);
+                    });
                 });
             });
-        });
-        controls(ui, field, current);
-    });
+            controls(ui, field, current);
+        },
+    );
     ui.add_space(4.0);
     out
 }
@@ -564,10 +577,10 @@ fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) {
                     *v = ((*v - step) / step).round() * step;
                 }
                 let (lo, hi) = (field.show(*min as f64), field.show(*max as f64));
-                ui.label(RichText::new(lo.split(' ').next().unwrap_or("")).small().color(DIM));
+                ui.label(RichText::new(lo.split(' ').next().unwrap_or("")).small().color(dim()));
                 ui.spacing_mut().slider_width = (ui.available_width() - 5.5 * EM).max(4.0 * EM);
                 ui.add(egui::Slider::new(v, *min..=*max).step_by(*step as f64).show_value(false));
-                ui.label(RichText::new(hi.split(' ').next().unwrap_or("")).small().color(DIM));
+                ui.label(RichText::new(hi.split(' ').next().unwrap_or("")).small().color(dim()));
                 if button(ui, "+") {
                     *v = ((*v + step) / step).round() * step;
                 }
@@ -580,10 +593,10 @@ fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) {
                 if button(ui, "-") {
                     *v -= 1;
                 }
-                ui.label(RichText::new(min.to_string()).small().color(DIM));
+                ui.label(RichText::new(min.to_string()).small().color(dim()));
                 ui.spacing_mut().slider_width = (ui.available_width() - 5.5 * EM).max(4.0 * EM);
                 ui.add(egui::Slider::new(v, *min..=*max).show_value(false));
-                ui.label(RichText::new(max.to_string()).small().color(DIM));
+                ui.label(RichText::new(max.to_string()).small().color(dim()));
                 if button(ui, "+") {
                     *v += 1;
                 }
@@ -611,7 +624,7 @@ fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) {
 /// A thumbtack: filled when pinned.
 fn pin_button(ui: &mut Ui, pinned: bool) -> egui::Response {
     let (rect, response) = ui.allocate_exact_size([ROW, ROW].into(), egui::Sense::click());
-    let color = if pinned { ACCENT } else { DIM };
+    let color = if pinned { accent() } else { dim() };
     let p = ui.painter();
     let c = rect.center();
     let head = c + egui::vec2(0.0, -4.0);

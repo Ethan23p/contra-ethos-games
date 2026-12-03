@@ -6,8 +6,9 @@
 //! island sits in the corner opposite the button. With nothing pinned, the
 //! button is the only thing over the game. Sizes are in ems (see `screen.rs`).
 
-use egui::{Align2, Color32, Context, Pos2, Rect, Ui, vec2};
+use egui::{Align2, Context, Pos2, Rect, Ui, vec2};
 
+use crate::palette::{egui_color as role_color, role};
 use crate::runner::App;
 use crate::screen::EM;
 use crate::tune::storage;
@@ -95,7 +96,7 @@ impl Panel {
         if self.open {
             // A light veil says the game is paused under the panel.
             ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("config veil")))
-                .rect_filled(screen, 0.0, Color32::from_black_alpha(90));
+                .rect_filled(screen, 0.0, role_color(role::INK, 0.35));
 
             let phone = screen.width() < PHONE;
             let width = if phone { screen.width() } else { PANEL_WIDTH };
@@ -108,7 +109,7 @@ impl Panel {
                 .order(egui::Order::Middle)
                 .show(ctx, |ui| {
                     let frame = egui::Frame::new()
-                        .fill(Color32::from_rgba_premultiplied(14, 13, 12, 240))
+                        .fill(role_color(role::BACKGROUND, 0.94))
                         .inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 0 });
                     frame.show(ui, |ui| {
                         ui.set_width(width - 24.0);
@@ -125,13 +126,14 @@ impl Panel {
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     egui::Frame::new()
-                        .fill(Color32::from_rgba_premultiplied(24, 23, 22, 250))
-                        .stroke(egui::Stroke::new(1.0, Color32::from_gray(60)))
+                        .fill(role_color(role::SURFACE, 0.98))
+                        .stroke(egui::Stroke::new(1.0, role_color(role::LINE, 1.0)))
                         .corner_radius(14.0)
                         .inner_margin(10.0)
                         .show(ui, |ui| {
                             ui.set_width(island_width - 20.0);
                             app.config_actions(ui);
+                            crate::palette::controls(ui);
                             if let Some(config) = app.config() {
                                 config.island(ui);
                             }
@@ -150,7 +152,7 @@ impl Panel {
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     egui::Frame::new()
-                        .fill(Color32::from_rgba_premultiplied(14, 13, 12, 200))
+                        .fill(role_color(role::BACKGROUND, 0.8))
                         .corner_radius(12.0)
                         .inner_margin(6.0)
                         .show(ui, |ui| {
@@ -197,8 +199,8 @@ impl Panel {
         let p = ui.painter();
         let c = rect.center();
         let lit = self.open || down;
-        p.circle_filled(c, BUTTON * 0.5, Color32::from_black_alpha(if lit { 170 } else { 90 }));
-        let ink = Color32::from_white_alpha(if lit { 230 } else { 120 });
+        p.circle_filled(c, BUTTON * 0.5, role_color(role::INK, if lit { 0.67 } else { 0.35 }));
+        let ink = role_color(role::TEXT, if lit { 0.9 } else { 0.47 });
         for (i, knob) in [(-1.0, 0.35), (0.0, -0.3), (1.0, 0.1)] {
             let (y, half) = (c.y + i * BUTTON * 0.15, BUTTON * 0.23);
             p.line_segment([Pos2::new(c.x - half, y), Pos2::new(c.x + half, y)], egui::Stroke::new(1.6, ink));
