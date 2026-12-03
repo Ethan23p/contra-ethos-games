@@ -156,6 +156,12 @@ pub fn nth(role: &str, i: usize) -> [f32; 4] {
     current().nth(role, i)
 }
 
+/// `n` positions in a sequence role of the current palette, drawn for
+/// variety: see [`Theme::varied`].
+pub fn varied(role: &str, n: usize, seed: u64) -> Vec<usize> {
+    current().varied(role, n, seed)
+}
+
 /// A colour in OKLCH: perceptual lightness 0–1, chroma 0–~0.37, hue in degrees.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Oklch {
@@ -376,6 +382,23 @@ pub fn contrast(a: u32, b: u32) -> f32 {
 }
 
 /// The colour `k` of the way from `a` to `b`, mixed in sRGB like the renderer blends.
+/// A drawing colour as `0xRRGGBB`, for [`contrast`] and friends; alpha is dropped.
+pub fn to_hex(color: [f32; 4]) -> u32 {
+    let [r, g, b, _] = color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
+    (r << 16) | (g << 8) | b
+}
+
+/// Of `roles`, the one whose colour reads best on `fill` (highest contrast).
+pub fn legible_on<'a>(fill: [f32; 4], roles: &[&'a str]) -> &'a str {
+    let fill = to_hex(fill);
+    let theme = current();
+    roles
+        .iter()
+        .copied()
+        .max_by(|a, b| contrast(theme.hex(a), fill).total_cmp(&contrast(theme.hex(b), fill)))
+        .unwrap_or(role::TEXT)
+}
+
 pub fn mix(a: [f32; 4], b: [f32; 4], k: f32) -> [f32; 4] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
 }

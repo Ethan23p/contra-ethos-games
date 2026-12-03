@@ -102,7 +102,8 @@ Every colour comes from a palette through a role, so a whole palette swaps by dr
 - [x] 1. Palette engine and gallery: parse Lospec `.hex`, OKLCH names and tag scores, the role rules (`palettes/roles`), pins and nicknames (`<name>.tags`), the colour chip, the generated report (`palettes/chasm.md`) and the gallery at `/palette/` (`apps/palette`). **Checkpoint:** Ethan looks at the gallery and we align names, tags and roles.
 - [x] 2. Every colour in the merge games, the engine menu, the sandbox, the loading pages and the site index is on roles. Each game draws in a legacy palette of its old colours (`dice-legacy`, `blob-legacy`, every role pinned), so nothing changes on screen; `colours_live_only_in_palettes` fails on any hex colour outside `palettes/`, and checks each page's `<meta name="palette">`. New roles: `cell` and `shine`. The config panel's egui colours move in step 3.
 - [x] 3. Palette picker and role pins in the config panel ("Palette" in the option island, every app with a panel): switch palettes live, pin any single role to any colour, "Copy pins" gives the `.tags` lines. Pins last until reload. The panel's own colours come from the roles too.
-- [ ] 4. Switch to Chasm; screenshots, then tuning on Ethan's phone.
+- [x] 4a. Both games on Chasm. Blob groups draw their piece colours per game, kept apart (`palette::varied`); blob digits are light or dark, whichever reads best on the blob.
+- [ ] 4b. Tuning on Ethan's phone (the panel's Palette section pins roles live; Copy pins sends them back).
 - [ ] 5. Record it in both spec docs; leave falling-entropy-engine a written scaffold (no code) for joining later.
 - [ ] 6. Later: sand opts in; a monochrome palette proves the scoring.
 
@@ -113,7 +114,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 
 ## Next
 
-- [ ] Palette system: Ethan reviews the gallery at `/palette/` (step 1's checkpoint): names, roles, and the piece order. Then step 4: switch both games to Chasm, screenshots, and tuning on Ethan's phone (the panel's Palette section already previews Chasm live).
+- [ ] Palette system: step 4b, tune Chasm on Ethan's phone (pins from the panel go into `palettes/chasm.tags`). Then step 5: record the palette system in both spec docs and leave falling-entropy-engine a written scaffold.
 - [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
 - [ ] Check the loading screen and the no-WebGPU message on screen; neither has been seen yet.
 - [ ] Phase 5 design pass, when Ethan calls it.
@@ -180,3 +181,4 @@ None right now.
 | 2026-11-26 | The engine delivers a right-mouse press as `Input::Secondary(pos)`, outside the gesture recognizer; touch has no equivalent. | The falling-sand brush cancels a pending stamp on a right click (Ethan's design doc); other games ignore it. |
 | 2026-12-01 | The combined contra-ethos games doc is retired: each game has its own spec doc, the Overview (status, Next, decisions) moves into this file, and the Inbox is replaced by the project chat. The old doc, the standalone specs and the hosted demo are archived. | Ethan's call: the project's coordinator now does the Inbox's job, and one doc per game is easier to find. |
 | 2026-12-03 | Palette system: colours have generated Tailwind-style names (`chasm.cyan-78`: hue family plus OKLCH lightness ×100); tags are three scores (lightness, chroma, hue), not a hierarchy; roles are weighted scoring rules, with pins by hand; dice and blobs share one set of piece colours. Chasm is the first palette. | Ethan's calls on the plan doc: names that say how a colour behaves, scores over hierarchies ("hierarchies are scoring but less precise"), and one look across the games. |
+| 2026-12-03 | Blob groups draw their colours per game from the piece colours, farthest-apart with jitter, saved with the game; blob digits pick light or dark by contrast. | Ethan: blob groups have no order, "variety would be better than a strict order". On Chasm the light pieces made white digits unreadable. |

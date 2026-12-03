@@ -3,6 +3,7 @@
 
 use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
+use std::sync::RwLock;
 
 use blob::Rng;
 use engine::glam::Vec2;
@@ -12,7 +13,7 @@ use engine::{Goo, Shapes};
 use crate::config::Config;
 
 /// The palette Blob Merge draws in. The page's `<meta name="palette">` names it too.
-pub const PALETTE: &str = "blob-legacy";
+pub const PALETTE: &str = "chasm";
 
 // The roles Blob Merge draws in. Colours come from the current palette
 // (`palettes/`), never from here.
@@ -22,10 +23,8 @@ pub const DIM: &str = role::DIM;
 pub const TEXT: &str = role::TEXT;
 const GOLD: &str = role::GOLD;
 const SHINE: &str = role::SHINE;
-/// Digits.
-const INK: &str = role::TEXT;
-/// The digits' outline and shadow, off the peak.
-const EDGE: &str = role::INK;
+/// Digits: light or dark, whichever reads best on the blob.
+const DIGITS: [&str; 2] = [role::TEXT, role::INK];
 pub const RED: &str = role::DANGER;
 
 /// A role's colour in the current palette.
@@ -38,10 +37,22 @@ pub fn rgba(role: &str, alpha: f32) -> [f32; 4] {
     palette::rgba(role, alpha)
 }
 
+/// The colour draw for this game: which piece colour each group wears. Groups
+/// have no order, so each game draws its own set from the shared piece colours,
+/// kept apart from each other (`palette::varied`).
+static GROUP_COLOURS: RwLock<Vec<usize>> = RwLock::new(Vec::new());
+
+/// Draws the groups' colours for a game from `seed`.
+pub fn draw_group_colours(seed: u64) {
+    *GROUP_COLOURS.write().unwrap_or_else(|e| e.into_inner()) =
+        palette::varied(role::PIECES, blob::GROUPS as usize, seed);
+}
+
 pub fn blob_color(group: u8, value: u32) -> [f32; 4] {
+    let pos = GROUP_COLOURS.read().unwrap_or_else(|e| e.into_inner()).get(group as usize).copied();
     // Higher values lighten toward the text colour, a step per doubling.
     let k = (value.max(1).ilog2() as f32 * 0.07).min(0.6);
-    mix(palette::nth(role::PIECES, group as usize), rgb(TEXT), k)
+    mix(palette::nth(role::PIECES, pos.unwrap_or(group as usize)), rgb(TEXT), k)
 }
 
 /// One blob as it draws this frame.
@@ -153,7 +164,7 @@ pub fn draw_field(s: &mut Shapes, c: &Config, blobs: &[Drawn], bonds: &[(u32, u3
     for b in blobs {
         // Merging blobs fade their numbers as they flow together.
         let fade = if b.merging.is_some() { 0.3 } else { 1.0 };
-        number(s, c, b.pos, b.r, b.value, b.value == peak && c.glimmer, fade);
+        number(s, c, b.pos, b.r, b.group, b.value, b.value == peak && c.glimmer, fade);
     }
     if c.glimmer {
         for b in blobs.iter().filter(|b| b.value == peak) {
@@ -170,23 +181,28 @@ pub fn draw_one(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value:
         st.sheen_at = sweep(time, c.glimmer_period, 1.0);
     }
     s.goo(&[(pos, r)], &[], &st);
-    number(s, c, pos, r, value, gold && c.glimmer, 1.0);
+    number(s, c, pos, r, group, value, gold && c.glimmer, 1.0);
 }
 
-/// A blob's value, with the configured shadow and outline: dark, or gold on
-/// the peak. Glyph outlines sit outside the stroke.
-fn number(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, value: u32, gold: bool, fade: f32) {
+/// A blob's value in light or dark digits, whichever reads best on the blob,
+/// with the configured outline in the other one, or gold on the peak. Light
+/// digits also get the configured drop shadow. Glyph outlines sit outside the
+/// stroke.
+#[allow(clippy::too_many_arguments)]
+fn number(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value: u32, gold: bool, fade: f32) {
     let text = value.to_string();
     let size = r * if text.len() >= 3 { 0.68 } else { 0.94 };
-    let edge = if gold { GOLD } else { EDGE };
-    if c.digit_shadow > 0.0 {
+    let ink = palette::legible_on(blob_color(group, value), &DIGITS);
+    let other = if ink == DIGITS[0] { DIGITS[1] } else { DIGITS[0] };
+    let edge = if gold { GOLD } else { other };
+    if c.digit_shadow > 0.0 && (ink == DIGITS[0] || gold) {
         let at = pos + Vec2::new(c.digit_shadow_x, c.digit_shadow_y) * size;
         let width = if c.digit_outline > 0.0 { size * c.digit_outline_width } else { 0.0 };
         let color = rgba(edge, c.digit_shadow * fade);
         // The shadow takes the outline's footprint too, so it reads as one piece.
         s.text(at, size, &text, color).outline(width, color);
     }
-    let digits = s.text(pos, size, &text, rgba(INK, 0.95 * fade));
+    let digits = s.text(pos, size, &text, rgba(ink, 0.95 * fade));
     if c.digit_outline > 0.0 {
         digits.outline(size * c.digit_outline_width, rgba(edge, c.digit_outline * fade));
     }
