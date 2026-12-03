@@ -8,6 +8,7 @@ mod goo;
 mod gpu;
 mod input;
 mod menu;
+pub mod palette;
 mod panel;
 mod runner;
 mod screen;

@@ -1,0 +1,8 @@
+[serve]
+# 8080 is taken by Steam on this machine.
+addresses = ["127.0.0.1"]
+port = 8768
+
+[watch]
+# Rebuild on engine edits and palette changes too, not only this app.
+watch = [".", "../../crates", "../../palettes"]

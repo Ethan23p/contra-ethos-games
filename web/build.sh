@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # Builds every web app into target/site/, the folder GitHub Pages serves at
-# play.contra-ethos.com. Each app lands in its own subfolder: /sandbox/, later /dice/, /blob/.
+# play.contra-ethos.com. Each app lands in its own subfolder: /sandbox/, /dice/, /blob/, /palette/.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/target/site"
-apps=(sandbox dice blob)
+apps=(sandbox dice blob palette)
 
 # Empty the folder rather than deleting it, so a local server running inside it survives.
 mkdir -p "$out"

@@ -1,0 +1,9 @@
+[package]
+name = "palette-app"
+description = "The palette gallery: every colour, its name and scores, and what each role chose."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine.workspace = true
