@@ -24,6 +24,7 @@ mod chip;
 mod controls;
 mod report;
 mod roles;
+pub mod spectrum;
 
 pub use chip::chip;
 pub(crate) use controls::controls;
@@ -381,7 +382,6 @@ pub fn contrast(a: u32, b: u32) -> f32 {
     (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
 }
 
-/// The colour `k` of the way from `a` to `b`, mixed in sRGB like the renderer blends.
 /// A drawing colour as `0xRRGGBB`, for [`contrast`] and friends; alpha is dropped.
 pub fn to_hex(color: [f32; 4]) -> u32 {
     let [r, g, b, _] = color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u32);
@@ -399,6 +399,7 @@ pub fn legible_on<'a>(fill: [f32; 4], roles: &[&'a str]) -> &'a str {
         .unwrap_or(role::TEXT)
 }
 
+/// The colour `k` of the way from `a` to `b`, mixed in sRGB like the renderer blends.
 pub fn mix(a: [f32; 4], b: [f32; 4], k: f32) -> [f32; 4] {
     std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
 }

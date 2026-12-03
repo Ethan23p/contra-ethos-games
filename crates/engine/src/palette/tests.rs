@@ -308,3 +308,27 @@ fn varied_pieces_change_by_seed_and_stay_apart() {
     let long = t.varied(role::PIECES, len + 3, 1);
     assert_eq!(long.len(), len + 3);
 }
+
+#[test]
+fn slices_cross_only_palette_colours_and_blend_between_them() {
+    use spectrum::{Slice, wave};
+    for p in palettes() {
+        let t = Theme::resolve(p, &roles());
+        let slice = Slice::new((20.0, 0.4), (60.0, 0.9));
+        let runs = slice.runs(&t, 0.85);
+        assert!(!runs.is_empty());
+        assert!(runs.windows(2).all(|w| w[0].0 != w[1].0 && w[0].1 < w[1].1), "{}: {runs:?}", t.palette.name);
+        // Smooth is pure palette at each run's middle.
+        for &(i, mid) in &runs {
+            let want = t.palette.swatches[i].color();
+            let got = slice.smooth(&t, 0.85, mid);
+            assert!((0..3).all(|k| (got[k] - want[k]).abs() < 0.01), "{}: {got:?} vs {want:?}", t.palette.name);
+        }
+    }
+    assert!(wave(2, 5.0) < 1e-6);
+    assert!((wave(64, 5.0) - 1.0).abs() < 1e-6);
+    assert!(wave(2048, 5.0) < 1e-6);
+    let s = Slice::new((350.0, 0.3), (10.0, 0.9));
+    assert!((s.at(0.5).0 - 0.0).abs() < 1e-3 || (s.at(0.5).0 - 360.0).abs() < 1e-3, "hue goes the short way");
+    assert_eq!(Slice::parse(&s.text()), Some(s));
+}
