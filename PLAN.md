@@ -103,6 +103,8 @@ Every colour comes from a palette through a role, so a whole palette swaps by dr
 - [x] 2. Every colour in the merge games, the engine menu, the sandbox, the loading pages and the site index is on roles. Each game draws in a legacy palette of its old colours (`dice-legacy`, `blob-legacy`, every role pinned), so nothing changes on screen; `colours_live_only_in_palettes` fails on any hex colour outside `palettes/`, and checks each page's `<meta name="palette">`. New roles: `cell` and `shine`. The config panel's egui colours move in step 3.
 - [x] 3. Palette picker and role pins in the config panel ("Palette" in the option island, every app with a panel): switch palettes live, pin any single role to any colour, "Copy pins" gives the `.tags` lines. Pins last until reload. The panel's own colours come from the roles too.
 - [x] 4a. Both games on Chasm. Blob groups draw their piece colours per game, kept apart (`palette::varied`); blob digits are light or dark, whichever reads best on the blob.
+- [x] Slice picker: the gallery's Slices page shows any palette's spec box (hue × lightness, nearest colour, after CENSOR) with six draggable slices, each drawn flat and smooth over blob values on a wave. For choosing Blob Merge's per-group value ramps.
+- [ ] Blob value colours: each group follows its slice on the wave (Ethan chose the wave, "C", 2026-12-03); slices chosen in the picker.
 - [ ] 4b. Tuning on Ethan's phone (the panel's Palette section pins roles live; Copy pins sends them back).
 - [ ] 5. Record it in both spec docs; leave falling-entropy-engine a written scaffold (no code) for joining later.
 - [ ] 6. Later: sand opts in; a monochrome palette proves the scoring.
