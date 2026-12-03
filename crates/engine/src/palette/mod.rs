@@ -21,10 +21,12 @@
 use std::sync::{Arc, RwLock};
 
 mod chip;
+mod controls;
 mod report;
 mod roles;
 
 pub use chip::chip;
+pub(crate) use controls::controls;
 pub use report::report;
 pub use roles::{Roles, Rule, Tag, Term, Theme};
 
@@ -102,6 +104,41 @@ pub fn current() -> Arc<Theme> {
     let t = Arc::new(theme("chasm"));
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(t.clone());
     t
+}
+
+/// Pins `role` to the given swatches in the current palette, or back to its
+/// rule with `None`, and resolves the roles again. Lasts until the page reloads;
+/// copy the pins into the palette's `.tags` file to keep them.
+pub fn set_pin(role: &str, picks: Option<Vec<usize>>) {
+    let t = current();
+    let mut palette = t.palette.clone();
+    palette.pins.retain(|(r, _)| r != role);
+    if let Some(picks) = picks {
+        palette.pins.push((role.to_string(), picks));
+    }
+    let theme = Theme::resolve(palette, &t.roles);
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(theme));
+}
+
+/// The current palette's pins as `.tags` lines, by canonical name.
+pub fn pins_text() -> String {
+    let t = current();
+    let p = &t.palette;
+    let lines: Vec<String> = p
+        .pins
+        .iter()
+        .map(|(role, picks)| {
+            let names: Vec<&str> = picks.iter().map(|&i| p.swatches[i].name.as_str()).collect();
+            format!("pin {role} {}", names.join(" "))
+        })
+        .collect();
+    lines.join("\n")
+}
+
+/// A role's colour in the current palette, for egui (the config panel).
+pub fn egui_color(role: &str, alpha: f32) -> egui::Color32 {
+    let [r, g, b, a] = rgba(role, alpha).map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
 }
 
 /// A role's colour in the current palette.
