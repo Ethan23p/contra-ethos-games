@@ -272,3 +272,39 @@ fn pins_set_live_and_copy_as_tags_lines() {
     assert_eq!(current().swatch(role::DANGER).index, before);
     assert_eq!(pins_text(), "");
 }
+
+#[test]
+fn varied_pieces_change_by_seed_and_stay_apart() {
+    let t = theme("chasm");
+    let len = t.picks(role::PIECES).len();
+    let sets: Vec<Vec<usize>> = (0..40).map(|seed| t.varied(role::PIECES, 6, seed)).collect();
+    assert_eq!(t.varied(role::PIECES, 6, 7), sets[7], "the same seed draws the same colours");
+    let distinct: std::collections::HashSet<&Vec<usize>> = sets.iter().collect();
+    assert!(distinct.len() > 20, "only {} different draws in 40 seeds", distinct.len());
+    for set in &sets {
+        let mut sorted = set.clone();
+        sorted.sort();
+        sorted.dedup();
+        assert_eq!(sorted.len(), 6, "a colour repeats in {set:?}");
+        assert!(set.iter().all(|&p| p < len));
+    }
+    // Kept apart: the closest pair in a draw is never the closest pair the
+    // sequence has.
+    let hex = |p: usize| t.palette.swatches[t.picks(role::PIECES)[p]].hex;
+    let closest = |ps: &[usize]| {
+        let mut m = f32::MAX;
+        for (i, &a) in ps.iter().enumerate() {
+            for &b in &ps[i + 1..] {
+                m = m.min(delta_e(hex(a), hex(b)));
+            }
+        }
+        m
+    };
+    let all: Vec<usize> = (0..len).collect();
+    for set in &sets {
+        assert!(closest(set) > closest(&all), "{set:?} keeps the two closest pieces together");
+    }
+    // Past the sequence's length the draw starts over.
+    let long = t.varied(role::PIECES, len + 3, 1);
+    assert_eq!(long.len(), len + 3);
+}

@@ -249,6 +249,43 @@ impl Theme {
         self.palette.pins.iter().any(|(r, _)| r == role)
     }
 
+    /// `n` positions in a sequence role (for [`Self::nth`]), drawn for variety
+    /// rather than in order: a different set for each `seed`, but kept apart
+    /// from each other. Each next colour is the one farthest from those already
+    /// drawn, with that distance jittered by up to ±40% so close calls go either
+    /// way. Past the sequence's length the positions repeat.
+    pub fn varied(&self, role: &str, n: usize, seed: u64) -> Vec<usize> {
+        let picks = self.picks(role);
+        let hex = |pos: usize| self.palette.swatches[picks[pos]].hex;
+        let mut state = seed;
+        let mut unit = move || {
+            // splitmix64
+            state = state.wrapping_add(0x9e37_79b9_7f4a_7c15);
+            let mut z = state;
+            z = (z ^ (z >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
+            ((z ^ (z >> 31)) >> 11) as f32 / (1u64 << 53) as f32
+        };
+        let mut out: Vec<usize> = Vec::with_capacity(n);
+        let mut left: Vec<usize> = (0..picks.len()).collect();
+        while out.len() < n {
+            if left.is_empty() {
+                left = (0..picks.len()).collect();
+            }
+            let fresh = out.len() % picks.len().max(1);
+            let start = out.len() - fresh;
+            let score = |pos: usize, jitter: f32| {
+                let near = out[start..].iter().map(|&o| delta_e(hex(pos), hex(o))).fold(f32::MAX, f32::min);
+                if near == f32::MAX { jitter } else { near * (0.6 + 0.8 * jitter) }
+            };
+            let scored: Vec<(usize, f32)> = left.iter().map(|&pos| (pos, score(pos, unit()))).collect();
+            let best = scored.iter().max_by(|a, b| a.1.total_cmp(&b.1)).map(|b| b.0).unwrap_or(0);
+            out.push(best);
+            left.retain(|&p| p != best);
+        }
+        out
+    }
+
     /// Every colour the role may take, best fit first, with its fit (0–1).
     pub fn ranking(&self, role: &str) -> Vec<(usize, f32)> {
         let Some(rule) = self.roles.get(role) else { return Vec::new() };

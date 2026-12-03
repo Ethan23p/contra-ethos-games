@@ -8,7 +8,7 @@ use engine::{Anchor, Screen, Shapes, View};
 use crate::config::Config;
 
 /// The palette Dice Merge draws in. The page's `<meta name="palette">` names it too.
-pub const PALETTE: &str = "dice-legacy";
+pub const PALETTE: &str = "chasm";
 
 // The roles Dice Merge draws in. Colours come from the current palette
 // (`palettes/`), never from here.

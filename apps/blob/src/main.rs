@@ -22,6 +22,8 @@ use look::{BG, Birth, DIM, Drawn, Drops, LINE, RED, TEXT, rgb, rgba};
 /// Height of the band at the top, in ems.
 const BAND: f32 = 3.5;
 const SAVE_KEY: &str = "blob-game";
+/// The saved game's colour draw (`look::draw_group_colours`).
+const COLOURS_KEY: &str = "blob-colours";
 /// How often a game in play is saved, s.
 const SAVE_EVERY: f32 = 0.5;
 
@@ -48,6 +50,8 @@ struct BlobApp {
     drops: Drops,
     /// Randomness for effects only, apart from the game's.
     fx: Rng,
+    /// The seed of this game's colour draw.
+    colours: u64,
     menu: Menu,
     /// Whether the game is saved as it goes; off for headless snapshots.
     persist: bool,
@@ -109,6 +113,7 @@ impl BlobApp {
             born: HashMap::new(),
             drops: Drops(Vec::new()),
             fx: Rng::new(seed ^ 0x5eed),
+            colours: 0,
             menu: Menu::new(Anchor::TOP, Vec2::new(0.0, 1.75)),
             persist: false,
             saved: 0.0,
@@ -124,6 +129,10 @@ impl BlobApp {
         let saved = engine::tune::storage::load(SAVE_KEY).and_then(|text| Game::from_save(rules, &text));
         if let Some(game) = saved {
             self.game = game;
+            if let Some(seed) = engine::tune::storage::load(COLOURS_KEY).and_then(|t| t.trim().parse().ok()) {
+                self.colours = seed;
+                look::draw_group_colours(seed);
+            }
             self.born.clear();
             self.prev.clear();
             self.prev_centre = self.game.field.centre;
@@ -135,12 +144,15 @@ impl BlobApp {
         self.saved = self.time;
         if self.persist {
             engine::tune::storage::save(SAVE_KEY, &self.game.to_save());
+            engine::tune::storage::save(COLOURS_KEY, &self.colours.to_string());
         }
     }
 
     fn reset(&mut self) {
         let c = &self.tuner.current;
         self.game = Game::new(&c.physics(), c.rules(), self.rng.next_u64());
+        self.colours = self.fx.next_u64();
+        look::draw_group_colours(self.colours);
         self.prev.clear();
         self.flashes.clear();
         self.drops.0.clear();
