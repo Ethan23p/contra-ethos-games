@@ -1,0 +1,13 @@
+# Dice Merge's colours from before the palette system, every role pinned, so the
+# move onto roles changes nothing on screen. Faces 7 to 12 are the old hue formula.
+pin background 1
+pin cell 2
+pin surface 3
+pin line 4
+pin dim 5
+pin text 6
+pin accent 7
+pin danger 8
+pin ink 9
+pin shine 10
+pin pieces 11 7 12 13 8 14 15 16 17 18 19 20

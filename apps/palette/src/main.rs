@@ -163,7 +163,7 @@ impl App for Gallery {
                 s.circle(at, die * 0.5, c);
                 let digits = (1u32 << n.min(30)).to_string();
                 let size = die * if digits.len() >= 3 { 0.36 } else { 0.5 };
-                s.text(at, size, &digits, t.color(role::TEXT)).outline(die * 0.05, t.rgba(role::INK, 0.7));
+                s.text(at, size, &digits, t.color(role::TEXT)).outline(size * 0.1, t.rgba(role::INK, 0.7));
             }
             y += picks.len().div_ceil(per_row) as f32 * step;
         }
@@ -181,7 +181,7 @@ fn main() {
         if let Some(i) = args.iter().position(|a| a == "--snapshot") {
             let path = args.get(i + 1).map_or("snapshot.png", String::as_str);
             let mut app = Gallery::new();
-            engine::headless::snapshot_strip(&mut app, 390, 1720, &[0.0], path.as_ref());
+            engine::headless::snapshot_strip(&mut app, 390, 1780, &[0.0], path.as_ref());
             println!("wrote {path}");
             return;
         }

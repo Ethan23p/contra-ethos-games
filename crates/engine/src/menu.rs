@@ -4,8 +4,9 @@
 use glam::Vec2;
 
 use crate::input::{Input, Phase};
+use crate::palette::{color, rgba, role};
 use crate::screen::{Anchor, Screen};
-use crate::shapes::{Shapes, View, rgb, rgba};
+use crate::shapes::{Shapes, View};
 use crate::tune::storage;
 
 /// What the menu made of an input.
@@ -27,8 +28,6 @@ pub struct Menu {
     anchor: Anchor,
     /// The button's centre from the anchor, in ems.
     offset: Vec2,
-    ink: u32,
-    surface: u32,
     /// Whether the latest press went to the menu, so the gesture it ends in
     /// stays out of the game too.
     taken: bool,
@@ -40,14 +39,15 @@ const REACH: f32 = 1.5;
 const CHOICE: Vec2 = Vec2::new(13.0, 3.25);
 
 impl Menu {
-    pub fn new(anchor: Anchor, offset: Vec2, ink: u32, surface: u32) -> Self {
+    /// The menu, in the current palette's text and surface roles.
+    pub fn new(anchor: Anchor, offset: Vec2) -> Self {
         let dev = storage::load("dev-mode").is_some_and(|s| s.trim() == "on");
-        Self { dev, persist: true, ..Self::unsaved(anchor, offset, ink, surface) }
+        Self { dev, persist: true, ..Self::unsaved(anchor, offset) }
     }
 
     /// Dev mode off, and a toggle isn't remembered (tests).
-    fn unsaved(anchor: Anchor, offset: Vec2, ink: u32, surface: u32) -> Self {
-        Self { open: false, dev: false, persist: false, anchor, offset, ink, surface, taken: false, pressing: false }
+    fn unsaved(anchor: Anchor, offset: Vec2) -> Self {
+        Self { open: false, dev: false, persist: false, anchor, offset, taken: false, pressing: false }
     }
 
     fn button(&self, s: &Screen) -> Vec2 {
@@ -111,30 +111,31 @@ impl Menu {
     pub fn draw(&self, s: &mut Shapes, screen: Screen) {
         let view = s.view;
         s.view = View::PIXELS;
+        let ink = role::TEXT;
         let at = self.button(&screen);
         let line = Vec2::new(screen.em(1.1), screen.em(0.13));
         for k in [-1.0, 0.0, 1.0] {
-            s.rounded_rect(at + Vec2::new(0.0, k * screen.em(0.34)), line, line.y, rgba(self.ink, 0.6));
+            s.rounded_rect(at + Vec2::new(0.0, k * screen.em(0.34)), line, line.y, rgba(ink, 0.6));
         }
         if self.open {
-            s.rect(screen.size * 0.5, screen.size, rgba(0, 0.72));
+            s.rect(screen.size * 0.5, screen.size, rgba(role::INK, 0.72));
             let size = CHOICE * screen.em;
             let [new_game, resume, dev] = Self::choices(&screen);
             for center in [new_game, resume, dev] {
-                s.rounded_rect(center, size, screen.em(0.8), rgb(self.surface))
-                    .outline(screen.em(0.08), rgba(self.ink, 0.25));
+                s.rounded_rect(center, size, screen.em(0.8), color(role::SURFACE))
+                    .outline(screen.em(0.08), rgba(ink, 0.25));
             }
-            s.text(new_game, screen.em(1.1), "NEW GAME", rgb(self.ink));
-            s.text(resume, screen.em(1.1), "RESUME", rgb(self.ink));
-            s.text(dev - Vec2::new(screen.em(1.7), 0.0), screen.em(1.1), "DEV MODE", rgb(self.ink));
+            s.text(new_game, screen.em(1.1), "NEW GAME", color(ink));
+            s.text(resume, screen.em(1.1), "RESUME", color(ink));
+            s.text(dev - Vec2::new(screen.em(1.7), 0.0), screen.em(1.1), "DEV MODE", color(ink));
 
             // The switch: a pill, with its knob to the right when on.
             let track = Vec2::new(screen.em(3.0), screen.em(1.6));
             let center = dev + Vec2::new(screen.em(4.3), 0.0);
             let side = if self.dev { 1.0 } else { -1.0 };
-            s.rounded_rect(center, track, track.y * 0.5, rgba(self.ink, if self.dev { 0.6 } else { 0.15 }));
+            s.rounded_rect(center, track, track.y * 0.5, rgba(ink, if self.dev { 0.6 } else { 0.15 }));
             let knob = center + Vec2::new(side * (track.x - track.y) * 0.5, 0.0);
-            s.circle(knob, track.y * 0.38, rgb(if self.dev { self.surface } else { self.ink }));
+            s.circle(knob, track.y * 0.38, color(if self.dev { role::SURFACE } else { ink }));
         }
         s.view = view;
     }
@@ -158,7 +159,7 @@ mod tests {
     }
 
     fn menu() -> (Menu, Vec2) {
-        (Menu::unsaved(Anchor::TOP, Vec2::new(0.0, 2.0), 0xffffff, 0), Vec2::new(200.0, 32.0))
+        (Menu::unsaved(Anchor::TOP, Vec2::new(0.0, 2.0)), Vec2::new(200.0, 32.0))
     }
 
     #[test]

@@ -10,7 +10,19 @@
 //! for a headless strip of frames.
 
 use engine::glam::Vec2;
-use engine::{App, Frame, Input, Schema, Shapes, Tunable, Tuner, View, rgb, rgba};
+use engine::palette::{self, nth, role};
+use engine::{App, Frame, Input, Schema, Shapes, Tunable, Tuner, View};
+
+/// The palettes the Look group can switch between.
+const PALETTES: &[&str] = &["chasm", "dice-legacy", "blob-legacy"];
+
+fn rgb(role: &str) -> [f32; 4] {
+    palette::color(role)
+}
+
+fn rgba(role: &str, alpha: f32) -> [f32; 4] {
+    palette::rgba(role, alpha)
+}
 
 /// The world is 100 units wide and 160 high, centred on the origin.
 const WORLD: Vec2 = Vec2::new(100.0, 160.0);
@@ -57,7 +69,7 @@ impl Tunable for Config {
             .float("outline", "Outline width", "u", 0.0..=3.0, 0.05, |c| &mut c.outline)
             .float("glow", "Glow width", "u", 0.0..=20.0, 0.5, |c| &mut c.glow)
             .float("text_size", "Number size", "u", 3.0..=20.0, 0.25, |c| &mut c.text_size)
-            .choice("palette", "Palette", &["Warm", "Cool"], |c| &mut c.palette);
+            .choice("palette", "Palette", PALETTES, |c| &mut c.palette);
         s.group("Input").float("ripple_time", "Ripple lifetime", "s", 0.1..=2.0, 0.05, |c| &mut c.ripple_time);
     }
 
@@ -155,27 +167,27 @@ impl App for Sandbox {
 
     fn frame(&mut self, f: &Frame, s: &mut Shapes) {
         let c = self.tuner.current.clone();
-        s.clear = rgb(0x14121a);
+        let name = PALETTES[c.palette.min(PALETTES.len() - 1)];
+        if palette::current().palette.name != name {
+            palette::use_palette(name);
+        }
+        s.clear = rgb(role::BACKGROUND);
         self.view = View::fit(WORLD, f.size);
         s.view = self.view;
 
         // The world's bounds, faintly.
-        s.rect(Vec2::ZERO, WORLD, rgba(0xffffff, 0.03)).corner(4.0);
-
-        let palette: [u32; 6] = match c.palette {
-            0 => [0xe8c547, 0xe0884f, 0xd96c75, 0xb06ec9, 0x6f8fd2, 0x6fc2b0],
-            _ => [0x6fb3d2, 0x6f8fd2, 0x8c7ed9, 0x6fc2b0, 0x8fcf7a, 0xcfe0e8],
-        };
+        s.rect(Vec2::ZERO, WORLD, rgba(role::TEXT, 0.03)).corner(4.0);
 
         // Dice: value 1 to 6, the last one glowing.
         let die = 13.0;
-        for (i, hex) in palette.iter().enumerate() {
+        for i in 0..6 {
+            let piece = nth(role::PIECES, i);
             let center = Vec2::new((i as f32 - 2.5) * (die + 2.5), -62.0);
             if i == 5 {
-                s.rounded_rect(center, Vec2::splat(die), c.corner, rgba(*hex, 0.6)).soft(c.glow);
+                s.rounded_rect(center, Vec2::splat(die), c.corner, palette::with_alpha(piece, 0.6)).soft(c.glow);
             }
-            s.rounded_rect(center, Vec2::splat(die), c.corner, rgb(*hex)).outline(c.outline, rgba(0x000000, 0.35));
-            s.text(center, c.text_size, &(i + 1).to_string(), rgb(0x1b1720));
+            s.rounded_rect(center, Vec2::splat(die), c.corner, piece).outline(c.outline, rgba(role::INK, 0.35));
+            s.text(center, c.text_size, &(i + 1).to_string(), rgb(role::INK));
         }
 
         // Blobs: value 1, 2, 4, … with outlined numbers, the largest slowly turning.
@@ -185,9 +197,9 @@ impl App for Sandbox {
             let value = 1u32 << (i * 2);
             let center = Vec2::new(x + radius, -38.0);
             x += radius * 2.0 + 2.5;
-            s.circle(center, radius, rgb(palette[i])).outline(c.outline, rgba(0xffffff, 0.5));
-            let text = s.text(center, c.text_size * (0.7 + i as f32 * 0.1), &value.to_string(), rgb(0xffffff));
-            let text = text.outline(0.5, rgba(0x000000, 0.45));
+            s.circle(center, radius, nth(role::PIECES, i)).outline(c.outline, rgba(role::TEXT, 0.5));
+            let text = s.text(center, c.text_size * (0.7 + i as f32 * 0.1), &value.to_string(), rgb(role::TEXT));
+            let text = text.outline(0.5, rgba(role::INK, 0.45));
             if i == 4 {
                 text.rotate((f.time * 0.8).sin() * 0.4);
             }
@@ -197,28 +209,33 @@ impl App for Sandbox {
         let b = &self.ball;
         let pos = if c.interpolate { b.prev.lerp(b.pos, f.alpha) } else { b.pos };
         let floor = WORLD.y * 0.5 - 30.0;
-        s.rect(Vec2::new(0.0, floor + 0.5), Vec2::new(WORLD.x, 1.0), rgba(0xffffff, 0.15));
-        s.circle(pos, 6.0, rgb(0xe8c547)).outline(c.outline, rgba(0x000000, 0.3));
+        s.rect(Vec2::new(0.0, floor + 0.5), Vec2::new(WORLD.x, 1.0), rgba(role::TEXT, 0.15));
+        s.circle(pos, 6.0, rgb(role::GOLD)).outline(c.outline, rgba(role::INK, 0.3));
 
         // Input: ripples, the hold glow and the draggable tile.
         for &(p, t) in &self.ripples {
             let k = ((self.time - t) / c.ripple_time).clamp(0.0, 1.0);
-            s.circle(p, 3.0 + 14.0 * k, rgba(0xffffff, 0.0)).outline(0.8, rgba(0xffffff, 1.0 - k));
+            s.circle(p, 3.0 + 14.0 * k, rgba(role::TEXT, 0.0)).outline(0.8, rgba(role::TEXT, 1.0 - k));
         }
         if let Some((p, t)) = self.holding {
             let k = ((self.time - t) * 3.0).min(1.0);
-            s.circle(p, 6.0 + 4.0 * k, rgba(0xe8c547, 0.5 * k)).soft(c.glow + 4.0);
+            s.circle(p, 6.0 + 4.0 * k, rgba(role::GOLD, 0.5 * k)).soft(c.glow + 4.0);
         }
         let lifted = self.dragging.is_some();
         if lifted {
-            s.rounded_rect(self.tile + Vec2::new(0.0, 2.0), Vec2::splat(20.0), c.corner, rgba(0, 0.4)).soft(4.0);
+            s.rounded_rect(self.tile + Vec2::new(0.0, 2.0), Vec2::splat(20.0), c.corner, rgba(role::INK, 0.4))
+                .soft(4.0);
         }
-        let tile = s.rounded_rect(self.tile, Vec2::splat(20.0), c.corner, rgb(0x2d2838));
-        tile.outline(c.outline, rgb(if lifted { 0xe8c547 } else { 0x4a4458 })).scale(if lifted { 1.08 } else { 1.0 });
-        s.text(self.tile, c.text_size * 0.55, "drag", rgba(0xffffff, 0.6));
+        let tile = s.rounded_rect(self.tile, Vec2::splat(20.0), c.corner, rgb(role::SURFACE));
+        tile.outline(c.outline, rgb(if lifted { role::GOLD } else { role::LINE })).scale(if lifted {
+            1.08
+        } else {
+            1.0
+        });
+        s.text(self.tile, c.text_size * 0.55, "drag", rgba(role::TEXT, 0.6));
 
         // Tabular digits keep the counter steady as it climbs.
-        s.text(Vec2::new(0.0, -74.0 - 1.0), 6.0, &format!("taps {}", self.taps), rgba(0xffffff, 0.5));
+        s.text(Vec2::new(0.0, -74.0 - 1.0), 6.0, &format!("taps {}", self.taps), rgba(role::TEXT, 0.5));
     }
 
     fn config(&mut self) -> Option<&mut dyn engine::tune::Config> {
