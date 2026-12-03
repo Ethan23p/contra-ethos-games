@@ -1,0 +1,25 @@
+# The shared role vocabulary: what each colour is for, as a scoring rule.
+# Code names these roles, never colours. Every palette resolves every role.
+#
+#   name: tag target ×weight, …; option; …
+#
+# Tags: lightness and chroma (0–1, or low, mid, high) and hue (degrees, or red,
+# orange, yellow, green, teal, cyan, blue, violet, magenta). The best fit wins.
+# name[n] is a sequence of n colours; `spread` keeps them apart and `avoid` skips
+# colours other roles took. A palette's .tags file can pin any role by hand.
+#
+# Keep the tags few: a target on lightness, chroma or hue says most things.
+
+# Interface
+background: lightness low, chroma low ×0.3
+surface: lightness low, chroma low ×0.2; avoid background
+line: lightness low, chroma low ×0.2; avoid background, surface
+text: lightness high, chroma low ×0.5
+dim: lightness 0.6, chroma 0.3 ×0.5; avoid text
+accent: hue cyan, chroma high ×0.5, lightness 0.8 ×0.5
+danger: hue red, chroma high ×0.8, lightness 0.7 ×0.3
+gold: hue yellow, lightness high, chroma high ×0.5; avoid text
+ink: lightness low, chroma low ×0.3
+
+# Game pieces: dice values in order, blob groups with variety.
+pieces[12]: lightness 0.8 ×2, chroma high ×0.6; spread 0.3; avoid background, surface, line, text, danger, ink

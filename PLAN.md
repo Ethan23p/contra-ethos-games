@@ -97,11 +97,23 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [ ] Design pass: menus, settings, tuning, game switching, one visual language.
 - [ ] Build it on `engine`, replacing the dev panel for players.
 
+### Palette system ([plan](https://claude.ai/artifact/FHmFn6Yzv3V6QN2tVoSqis))
+Every colour comes from a palette through a role, so a whole palette swaps by dropping in a `.hex`. Palettes live in `palettes/`; the module is `engine::palette`.
+- [x] 1. Palette engine and gallery: parse Lospec `.hex`, OKLCH names and tag scores, the role rules (`palettes/roles`), pins and nicknames (`<name>.tags`), the colour chip, the generated report (`palettes/chasm.md`) and the gallery at `/palette/` (`apps/palette`). **Checkpoint:** Ethan looks at the gallery and we align names, tags and roles.
+- [ ] 2. Migrate every colour in the merge games, the engine menu, the config panel, the sandbox and the loading pages onto roles, using a palette of today's colours so nothing changes on screen. Add the "no raw hex outside `palettes/`" test.
+- [ ] 3. Palette picker and role pins in the config panel.
+- [ ] 4. Switch to Chasm; screenshots, then tuning on Ethan's phone.
+- [ ] 5. Record it in both spec docs; leave falling-entropy-engine a written scaffold (no code) for joining later.
+- [ ] 6. Later: sand opts in; a monochrome palette proves the scoring.
+
+**The fewest tags, each carrying a score.** It's easy to blur "a distinct tag" with "a different score on the same tag". Tags are lightness, chroma and hue; `lightness: high` is a score, not a `light` tag, and warm or cool is a region of hue. Add a tag only when those three can't express something.
+
 ### Later: Phosphor-Sand joins the platform
 A separate undertaking under the same umbrella. It's plain JS + WGSL today, so joining means porting the host to Rust/wgpu; the WGSL shaders can largely carry over. Plan it once phases 0–1 have settled the engine.
 
 ## Next
 
+- [ ] Palette system: Ethan reviews the gallery at `/palette/` (step 1's checkpoint), then step 2, the migration.
 - [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
 - [ ] Check the loading screen and the no-WebGPU message on screen; neither has been seen yet.
 - [ ] Phase 5 design pass, when Ethan calls it.
@@ -167,3 +179,4 @@ None right now.
 | 2026-11-01 | New groups count as in play from their first launch, entering through `Game::script`. | One path for the opening and for difficulty, and seeds can't introduce a colour before the launcher does. |
 | 2026-11-26 | The engine delivers a right-mouse press as `Input::Secondary(pos)`, outside the gesture recognizer; touch has no equivalent. | The falling-sand brush cancels a pending stamp on a right click (Ethan's design doc); other games ignore it. |
 | 2026-12-01 | The combined contra-ethos games doc is retired: each game has its own spec doc, the Overview (status, Next, decisions) moves into this file, and the Inbox is replaced by the project chat. The old doc, the standalone specs and the hosted demo are archived. | Ethan's call: the project's coordinator now does the Inbox's job, and one doc per game is easier to find. |
+| 2026-12-03 | Palette system: colours have generated Tailwind-style names (`chasm.cyan-78`: hue family plus OKLCH lightness ×100); tags are three scores (lightness, chroma, hue), not a hierarchy; roles are weighted scoring rules, with pins by hand; dice and blobs share one set of piece colours. Chasm is the first palette. | Ethan's calls on the plan doc: names that say how a colour behaves, scores over hierarchies ("hierarchies are scoring but less precise"), and one look across the games. |
