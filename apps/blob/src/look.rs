@@ -50,6 +50,10 @@ struct Ramps {
     walked: Option<(String, f32)>,
     /// Per group: the slice it follows and that slice's runs.
     runs: Vec<Vec<(usize, f32)>>,
+    /// Per group with a slice: its base colour, the palette colour at the
+    /// slice's middle. The ramp lies over it at `overlay` opacity.
+    bases: Vec<usize>,
+    overlay: f32,
     /// Per group, without slices: a position in the piece colours.
     pieces: Vec<usize>,
 }
@@ -61,6 +65,8 @@ static RAMPS: RwLock<Ramps> = RwLock::new(Ramps {
     saturation: 0.85,
     walked: None,
     runs: Vec::new(),
+    bases: Vec::new(),
+    overlay: 1.0,
     pieces: Vec::new(),
 });
 
@@ -80,6 +86,7 @@ pub fn set_ramps(c: &Config) {
     let mut r = ramps();
     r.half_period = c.ramp_half_period;
     r.smooth = c.ramp_smooth;
+    r.overlay = c.ramp_overlay;
     if r.saturation != c.ramp_saturation {
         r.saturation = c.ramp_saturation;
         r.walked = None;
@@ -108,6 +115,7 @@ fn walk(r: &mut Ramps, t: &palette::Theme) {
             order.extend(deck);
         }
         order.truncate(groups);
+        r.bases = order.iter().map(|&i| slices[i].flat(t, r.saturation, 0.5)).collect();
         order.iter().map(|&i| slices[i].runs(t, r.saturation)).collect()
     };
     r.walked = Some((t.palette.name.clone(), r.saturation));
@@ -120,13 +128,15 @@ pub fn blob_color(group: u8, value: Value) -> [f32; 4] {
     let g = group as usize;
     if let Some(runs) = r.runs.get(g) {
         let at = spectrum::wave_doublings(value.exp(), r.half_period);
-        return if r.smooth {
+        let ramp = if r.smooth {
             spectrum::smooth_along(&t, runs, at)
         } else {
             // The run whose stretch holds `at`: halfway between run middles.
             let i = runs.windows(2).take_while(|w| at > (w[0].1 + w[1].1) * 0.5).count();
             t.palette.swatches[runs[i].0].color()
         };
+        let base = t.palette.swatches[r.bases[g]].color();
+        return mix(base, ramp, r.overlay.clamp(0.0, 1.0));
     }
     // No slices: the piece colour, lightening toward text a step per doubling.
     let k = (value.exp() as f32 * 0.07).min(0.6);
