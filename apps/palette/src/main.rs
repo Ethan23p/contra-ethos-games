@@ -48,7 +48,7 @@ impl Tunable for Config {
     }
 }
 
-/// The slices a palette starts with: one per group, roughly vertical, spread
+/// The slices a palette without its own starts with: one per group, roughly vertical, spread
 /// around the hue wheel.
 const DEFAULT_SLICES: [((f32, f32), (f32, f32)); 6] = [
     ((20.0, 0.59), (20.0, 0.92)),
@@ -100,7 +100,7 @@ struct Gallery {
 impl Gallery {
     fn new(tuner: Tuner<Config>) -> Self {
         let themes: Vec<Theme> = palette::builtin().iter().map(|p| palette::theme(&p.name)).collect();
-        let slices = themes.iter().map(|t| load_slices(&t.palette.name)).collect();
+        let slices = themes.iter().map(load_slices).collect();
         Self {
             themes,
             current: 0,
@@ -169,14 +169,19 @@ impl Gallery {
     }
 }
 
-fn load_slices(palette: &str) -> Vec<Slice> {
-    let saved = engine::tune::storage::load(&format!("palette-slices-{palette}"));
+/// A palette's slices: as last dragged on this device, else as shipped.
+fn load_slices(t: &Theme) -> Vec<Slice> {
+    let saved = engine::tune::storage::load(&format!("palette-slices-{}", t.palette.name));
     let parsed: Vec<Slice> = saved.iter().flat_map(|t| t.lines()).filter_map(Slice::parse).collect();
-    if parsed.len() == DEFAULT_SLICES.len() { parsed } else { default_slices() }
+    if parsed.len() == DEFAULT_SLICES.len() { parsed } else { default_slices(t) }
 }
 
-fn default_slices() -> Vec<Slice> {
-    DEFAULT_SLICES.iter().map(|&(d, l)| Slice::new(d, l)).collect()
+/// The slices a palette ships in its `.tags` file, filled out to six from the starting set.
+fn default_slices(t: &Theme) -> Vec<Slice> {
+    let mut slices = t.palette.slices.clone();
+    slices.truncate(DEFAULT_SLICES.len());
+    slices.extend(DEFAULT_SLICES[slices.len()..].iter().map(|&(d, l)| Slice::new(d, l)));
+    slices
 }
 
 /// Text left-aligned at `x`, scaled down if needed so it ends before `right`.
@@ -247,7 +252,7 @@ impl App for Gallery {
             ui.ctx().copy_text(self.slices_text());
         }
         if ui.add(engine::egui::Button::new("Reset slices").min_size(wide.into())).clicked() {
-            self.slices[self.current] = default_slices();
+            self.slices[self.current] = default_slices(&self.themes[self.current]);
             self.save_slices();
         }
     }

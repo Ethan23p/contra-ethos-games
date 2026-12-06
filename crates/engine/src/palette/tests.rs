@@ -332,3 +332,15 @@ fn slices_cross_only_palette_colours_and_blend_between_them() {
     assert!((s.at(0.5).0 - 0.0).abs() < 1e-3 || (s.at(0.5).0 - 360.0).abs() < 1e-3, "hue goes the short way");
     assert_eq!(Slice::parse(&s.text()), Some(s));
 }
+
+#[test]
+fn tags_files_carry_slices_for_blob_value_ramps() {
+    let p = Palette::parse("t", "000000\nffffff\n", "slice 1 182 0.44 178 0.69\nslice 2 63 0.63 60 0.92\n").unwrap();
+    assert_eq!(
+        p.slices,
+        vec![spectrum::Slice::new((182.0, 0.44), (178.0, 0.69)), spectrum::Slice::new((63.0, 0.63), (60.0, 0.92))]
+    );
+    assert!(Palette::parse("t", "000000\n", "slice 1 2 3\n").is_err());
+    // Chasm ships one slice per blob group.
+    assert_eq!(theme("chasm").palette.slices.len(), 6);
+}

@@ -299,6 +299,7 @@ impl App for BlobApp {
     }
 
     fn frame(&mut self, f: &Frame, s: &mut Shapes) {
+        look::set_ramps(&self.tuner.current);
         let c = self.tuner.current.clone();
         let a = f.alpha;
         let screen = f.screen();

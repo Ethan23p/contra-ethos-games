@@ -59,6 +59,13 @@ pub struct Config {
     /// Look: how far apart identical surfaces start to fuse, × radius.
     pub blend: f32,
     pub link_width: f32,
+    /// Value colours: each group follows its palette slice (`palettes/<name>.tags`)
+    /// dark to light and back as values double. Doublings from dark to light.
+    pub ramp_half_period: f32,
+    /// Blend smoothly along the slice, or step through palette colours only.
+    pub ramp_smooth: bool,
+    /// The spec box's saturation the slices are read at, as in the gallery.
+    pub ramp_saturation: f32,
     /// The digits' outline and hard drop shadow: opacity (0 is off), and
     /// size × the digit height. The shadow shifts on both axes, + is right and
     /// down.
@@ -170,6 +177,9 @@ impl Config {
             drawn: 0.9,
             blend: 0.5,
             link_width: 0.34,
+            ramp_half_period: 5.0,
+            ramp_smooth: true,
+            ramp_saturation: 0.85,
             digit_outline: 0.0,
             digit_outline_width: 0.06,
             digit_shadow: 0.8,
@@ -340,6 +350,10 @@ impl Tunable for Config {
             .float("blend", "Goo blend", "× radius", 0.0..=2.0, 0.01, |c| &mut c.blend)
             .float("link_width", "Bond tether width", "× radius", 0.0..=1.0, 0.01, |c| &mut c.link_width)
             .float("wobble", "Merge pop wobble", "× size", 0.0..=1.0, 0.01, |c| &mut c.wobble);
+        s.group("Value colours")
+            .float("ramp_half_period", "Dark to light over", "doublings", 0.5..=16.0, 0.1, |c| &mut c.ramp_half_period)
+            .toggle("ramp_smooth", "Blend between palette colours", |c| &mut c.ramp_smooth)
+            .float("ramp_saturation", "Slice saturation", "×", 0.05..=1.0, 0.01, |c| &mut c.ramp_saturation);
         s.group("Digits")
             .float("digit_outline", "Outline opacity", "", 0.0..=1.0, 0.01, |c| &mut c.digit_outline)
             .float("digit_outline_width", "Outline width", "× digit", 0.0..=0.12, 0.005, |c| {
