@@ -121,7 +121,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 - [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
 - [ ] Check the loading screen and the no-WebGPU message on screen; neither has been seen yet.
 - [ ] Phase 5 design pass, when Ethan calls it.
-- [ ] Ethan's phone pass on the digit pass: shadow opacity on dark digits, the padding and largest size, and whether the score should abbreviate sooner (it's written out to 9 digits now).
+- [ ] Ethan's phone pass on the digit padding and largest size. (Settled 2026-12-06: light shadows on dark digits stay at 80%, letter suffixes after T, the score abbreviates past 9 digits.)
 
 ## Open decisions
 
