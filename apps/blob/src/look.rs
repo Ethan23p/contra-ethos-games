@@ -7,7 +7,7 @@ use std::sync::RwLock;
 
 use blob::Rng;
 use engine::glam::Vec2;
-use engine::palette::{self, mix, role};
+use engine::palette::{self, mix, role, spectrum};
 use engine::{Goo, Shapes};
 
 use crate::config::Config;
@@ -37,22 +37,101 @@ pub fn rgba(role: &str, alpha: f32) -> [f32; 4] {
     palette::rgba(role, alpha)
 }
 
-/// The colour draw for this game: which piece colour each group wears. Groups
-/// have no order, so each game draws its own set from the shared piece colours,
-/// kept apart from each other (`palette::varied`).
-static GROUP_COLOURS: RwLock<Vec<usize>> = RwLock::new(Vec::new());
+/// How groups are coloured this game. Groups have no order, so each game draws
+/// its own assignment: of the palette's slices when it has them (each group
+/// follows its slice dark to light and back as values double, `spectrum::wave`),
+/// else of the shared piece colours, lightening toward text as values grow.
+struct Ramps {
+    seed: u64,
+    half_period: f32,
+    smooth: bool,
+    saturation: f32,
+    /// The palette and saturation `runs` were walked for.
+    walked: Option<(String, f32)>,
+    /// Per group: the slice it follows and that slice's runs.
+    runs: Vec<Vec<(usize, f32)>>,
+    /// Per group, without slices: a position in the piece colours.
+    pieces: Vec<usize>,
+}
+
+static RAMPS: RwLock<Ramps> = RwLock::new(Ramps {
+    seed: 0,
+    half_period: 5.0,
+    smooth: true,
+    saturation: 0.85,
+    walked: None,
+    runs: Vec::new(),
+    pieces: Vec::new(),
+});
+
+fn ramps() -> std::sync::RwLockWriteGuard<'static, Ramps> {
+    RAMPS.write().unwrap_or_else(|e| e.into_inner())
+}
 
 /// Draws the groups' colours for a game from `seed`.
 pub fn draw_group_colours(seed: u64) {
-    *GROUP_COLOURS.write().unwrap_or_else(|e| e.into_inner()) =
-        palette::varied(role::PIECES, blob::GROUPS as usize, seed);
+    let mut r = ramps();
+    r.seed = seed;
+    r.walked = None;
+}
+
+/// Takes the value-colour settings from the config; cheap to call every frame.
+pub fn set_ramps(c: &Config) {
+    let mut r = ramps();
+    r.half_period = c.ramp_half_period;
+    r.smooth = c.ramp_smooth;
+    if r.saturation != c.ramp_saturation {
+        r.saturation = c.ramp_saturation;
+        r.walked = None;
+    }
+}
+
+/// Walks the current palette's slices for this game's draw, if not yet done.
+fn walk(r: &mut Ramps, t: &palette::Theme) {
+    if r.walked.as_ref().is_some_and(|(name, sat)| *name == t.palette.name && *sat == r.saturation) {
+        return;
+    }
+    let groups = blob::GROUPS as usize;
+    r.pieces = palette::varied(role::PIECES, groups, r.seed);
+    let slices = &t.palette.slices;
+    r.runs = if slices.is_empty() {
+        Vec::new()
+    } else {
+        // A shuffle of the slices, repeating past their count.
+        let mut rng = Rng::new(r.seed ^ 0x51ce);
+        let mut order: Vec<usize> = Vec::new();
+        while order.len() < groups {
+            let mut deck: Vec<usize> = (0..slices.len()).collect();
+            for i in (1..deck.len()).rev() {
+                deck.swap(i, rng.below(i + 1));
+            }
+            order.extend(deck);
+        }
+        order.truncate(groups);
+        order.iter().map(|&i| slices[i].runs(t, r.saturation)).collect()
+    };
+    r.walked = Some((t.palette.name.clone(), r.saturation));
 }
 
 pub fn blob_color(group: u8, value: u32) -> [f32; 4] {
-    let pos = GROUP_COLOURS.read().unwrap_or_else(|e| e.into_inner()).get(group as usize).copied();
-    // Higher values lighten toward the text colour, a step per doubling.
+    let t = palette::current();
+    let mut r = ramps();
+    walk(&mut r, &t);
+    let g = group as usize;
+    if let Some(runs) = r.runs.get(g) {
+        let at = spectrum::wave(value, r.half_period);
+        return if r.smooth {
+            spectrum::smooth_along(&t, runs, at)
+        } else {
+            // The run whose stretch holds `at`: halfway between run middles.
+            let i = runs.windows(2).take_while(|w| at > (w[0].1 + w[1].1) * 0.5).count();
+            t.palette.swatches[runs[i].0].color()
+        };
+    }
+    // No slices: the piece colour, lightening toward text a step per doubling.
     let k = (value.max(1).ilog2() as f32 * 0.07).min(0.6);
-    mix(palette::nth(role::PIECES, pos.unwrap_or(group as usize)), rgb(TEXT), k)
+    let pos = r.pieces.get(g).copied().unwrap_or(g);
+    mix(t.nth(role::PIECES, pos), t.color(TEXT), k)
 }
 
 /// One blob as it draws this frame.

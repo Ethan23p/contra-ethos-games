@@ -211,6 +211,9 @@ pub struct Palette {
     pub swatches: Vec<Swatch>,
     /// Roles pinned by hand in the `.tags` file: role and the swatches it takes.
     pub pins: Vec<(String, Vec<usize>)>,
+    /// Slices through the spec box from the `.tags` file, in order: the value
+    /// ramps of Blob Merge's groups ([`spectrum`]).
+    pub slices: Vec<spectrum::Slice>,
 }
 
 impl Palette {
@@ -220,6 +223,8 @@ impl Palette {
     /// - `grey-32 nickname abyss`
     /// - `cyan-62 lightness 0.55` (also `chroma`, `hue`): overrides a score
     /// - `pin danger magenta-72` or `pin pieces yellow-90 cyan-78 …`
+    /// - `slice 1 182 0.44 178 0.69`: a spec-box slice, dark hue and lightness,
+    ///   then light hue and lightness, as the gallery's Copy slices gives it
     ///
     /// Colours are referred to by canonical name, nickname or 1-based position.
     pub fn parse(name: &str, hex: &str, tags: &str) -> Result<Self, String> {
@@ -242,7 +247,7 @@ impl Palette {
             return Err(format!("{name}.hex has no colours"));
         }
         name_swatches(&mut swatches);
-        let mut palette = Self { name: name.to_string(), swatches, pins: Vec::new() };
+        let mut palette = Self { name: name.to_string(), swatches, pins: Vec::new(), slices: Vec::new() };
         for (n, line) in tags.lines().enumerate() {
             let line = line.split('#').next().unwrap_or("").trim();
             if line.is_empty() {
@@ -255,6 +260,11 @@ impl Palette {
 
     fn apply_tag_line(&mut self, line: &str) -> Result<(), String> {
         let words: Vec<&str> = line.split_whitespace().collect();
+        if words[0] == "slice" {
+            let slice = spectrum::Slice::parse(&words[2..].join(" ")).ok_or("slice needs n, then four numbers")?;
+            self.slices.push(slice);
+            return Ok(());
+        }
         if words[0] == "pin" {
             let [_, role, colours @ ..] = &words[..] else { return Err("pin needs a role".into()) };
             let picks =

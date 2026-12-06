@@ -1,2 +1,12 @@
 # Chasm: hand-made notes on top of the computed names and scores.
 # See palettes/roles for the rules these sit beside.
+
+# Blob Merge's group value ramps: slices through the spec box, from the
+# gallery's Slices page (Copy slices). Ethan's, 2026-12-05.
+# slice n: dark hue, dark lightness, light hue, light lightness
+slice 1 182 0.44 178 0.69
+slice 2 63 0.63 60 0.92
+slice 3 145 0.69 135 0.95
+slice 4 254 0.69 180 0.92
+slice 5 277 0.41 271 0.72
+slice 6 331 0.34 351 0.70
