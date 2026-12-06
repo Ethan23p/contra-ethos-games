@@ -66,6 +66,11 @@ pub struct Config {
     pub ramp_smooth: bool,
     /// The spec box's saturation the slices are read at, as in the gallery.
     pub ramp_saturation: f32,
+    /// Digit size: the number fits the blob's circle shrunk by this × the
+    /// radius (0 nearly touches the edge), and never grows past `digit_max`
+    /// × the radius, so short numbers don't swamp their blob.
+    pub digit_padding: f32,
+    pub digit_max: f32,
     /// The digits' outline and hard drop shadow: opacity (0 is off), and
     /// size × the digit height. The shadow shifts on both axes, + is right and
     /// down.
@@ -180,6 +185,8 @@ impl Config {
             ramp_half_period: 5.0,
             ramp_smooth: true,
             ramp_saturation: 0.85,
+            digit_padding: 0.18,
+            digit_max: 0.94,
             digit_outline: 0.0,
             digit_outline_width: 0.06,
             digit_shadow: 0.8,
@@ -355,6 +362,8 @@ impl Tunable for Config {
             .toggle("ramp_smooth", "Blend between palette colours", |c| &mut c.ramp_smooth)
             .float("ramp_saturation", "Slice saturation", "×", 0.05..=1.0, 0.01, |c| &mut c.ramp_saturation);
         s.group("Digits")
+            .float("digit_padding", "Padding", "× radius", -0.3..=0.9, 0.01, |c| &mut c.digit_padding)
+            .float("digit_max", "Largest size", "× radius", 0.1..=3.0, 0.01, |c| &mut c.digit_max)
             .float("digit_outline", "Outline opacity", "", 0.0..=1.0, 0.01, |c| &mut c.digit_outline)
             .float("digit_outline_width", "Outline width", "× digit", 0.0..=0.12, 0.005, |c| {
                 &mut c.digit_outline_width

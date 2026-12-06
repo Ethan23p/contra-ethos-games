@@ -12,8 +12,9 @@ mod look;
 
 use std::collections::HashMap;
 
-use blob::{Event, Game, Rng};
+use blob::{BigUint, Event, Game, Rng, Value};
 use engine::glam::Vec2;
+use engine::number::{abbreviate, abbreviate_past};
 use engine::{Anchor, App, Frame, Input, Menu, Phase, Reply, Screen, Shapes, Tuner, View};
 
 use config::Config;
@@ -58,18 +59,21 @@ struct BlobApp {
     saved: f32,
 }
 
+/// The score is written out in full up to this many digits.
+const SCORE_DIGITS: usize = 9;
+
 enum Flash {
     /// A merge finished: a splash, and the points it scored.
     Pop {
         at: Vec2,
-        points: u64,
+        points: BigUint,
         combo: u32,
     },
     /// A blob below the pool shrinks away.
     Exclude {
         at: Vec2,
         group: u8,
-        value: u32,
+        value: Value,
     },
     Nova {
         at: Vec2,
@@ -329,7 +333,7 @@ impl App for BlobApp {
         // Glimmer marks the peak once it's out of the launcher's reach, so it
         // means something: at the start the peak is still in the pool.
         let peak = self.game.peak();
-        let peak = if self.game.pool().last().is_some_and(|&top| peak > top) { peak } else { 0 };
+        let peak = self.game.pool().last().is_some_and(|&top| peak > top).then_some(peak);
 
         // Under the blobs: splash rings and the nova's shockwave.
         for (flash, t) in &self.flashes {
@@ -409,16 +413,18 @@ impl App for BlobApp {
 
         if self.ended.is_none() {
             let (g, v) = self.game.queue[0];
-            look::draw_one(s, &c, launcher, drawn, g, v, v == peak, now);
+            look::draw_one(s, &c, launcher, drawn, g, v, Some(v) == peak, now);
         }
 
         // Points rise from where they were scored.
         for (flash, t) in &self.flashes {
             let k = (now - t) / flash.life();
             let (at, text, size) = match *flash {
-                Flash::Pop { at, points, combo } if combo > 1 => (at, format!("+{points} ×{combo}"), r * 0.8),
-                Flash::Pop { at, points, .. } => (at, format!("+{points}"), r * 0.8),
-                Flash::Nova { at, bonus } => (at, format!("NOVA +{bonus}"), r * 1.3),
+                Flash::Pop { at, ref points, combo } if combo > 1 => {
+                    (at, format!("+{} ×{combo}", abbreviate(points)), r * 0.8)
+                }
+                Flash::Pop { at, ref points, .. } => (at, format!("+{}", abbreviate(points)), r * 0.8),
+                Flash::Nova { at, bonus } => (at, format!("NOVA +{}", abbreviate(bonus)), r * 1.3),
                 _ => continue,
             };
             let ease = 1.0 - (1.0 - k).powi(3);
@@ -435,16 +441,18 @@ impl App for BlobApp {
             screen.at(Anchor::TOP_LEFT, Vec2::new(screen.em(1.0) + s.text_width(size, text) * 0.5, screen.em(y)))
         };
         let g = &self.game;
-        let line = if g.combo > 1 { format!("{}  ×{}", g.score, g.combo) } else { g.score.to_string() };
+        let score = abbreviate_past(&g.score, SCORE_DIGITS);
+        let line = if g.combo > 1 { format!("{score}  ×{}", g.combo) } else { score };
         let size = screen.em(1.4);
         s.text(left(s, size, &line, 1.4), size, &line, rgb(TEXT));
-        let pool: Vec<String> = g.pool().iter().map(u32::to_string).collect();
-        let hint = format!("POOL {}", pool.join(" · "));
+        let pool = g.pool();
+        let (low, high) = (pool[0], pool[pool.len() - 1]);
+        let hint = format!("POOL {} – {}", abbreviate(low), abbreviate(high));
         let size = screen.em(0.7);
         s.text(left(s, size, &hint, 2.75), size, &hint, rgb(DIM));
         if let Some(&(g, v)) = g.queue.get(1) {
             let next = screen.at(Anchor::TOP_RIGHT, Vec2::new(-screen.em(2.0), screen.em(1.75)));
-            look::draw_one(s, &c, next, screen.em(1.0), g, v, v == peak, now);
+            look::draw_one(s, &c, next, screen.em(1.0), g, v, Some(v) == peak, now);
             let size = screen.em(0.8);
             s.text(next - Vec2::new(screen.em(1.6) + s.text_width(size, "NEXT") * 0.5, 0.0), size, "NEXT", rgb(DIM));
         }
@@ -454,7 +462,7 @@ impl App for BlobApp {
             s.rounded_rect(screen.size * 0.5, screen.size, 0.0, rgba(BG, 0.7 * k));
             let mid = screen.size * 0.5;
             s.text(mid - Vec2::new(0.0, screen.em(2.2)), screen.em(1.0), "OVERFLOW", rgba(RED, k));
-            s.text(mid, screen.em(2.6), &self.game.score.to_string(), rgba(TEXT, k));
+            s.text(mid, screen.em(2.6), &abbreviate_past(&self.game.score, SCORE_DIGITS), rgba(TEXT, k));
             if self.time - t > 1.0 {
                 s.text(mid + Vec2::new(0.0, screen.em(2.4)), screen.em(0.8), "TAP TO PLAY AGAIN", rgb(DIM));
             }
@@ -484,6 +492,11 @@ impl App for BlobApp {
         }
     }
 }
+
+/// The values `--snapshot-digits` shows, as doublings: dark and light digits,
+/// the last value written out, the first abbreviated ones, and one past 2^64.
+#[cfg(not(target_arch = "wasm32"))]
+const DIGIT_VALUES: [u32; 9] = [1, 3, 6, 8, 11, 13, 14, 17, 70];
 
 fn fresh_seed() -> u64 {
     web_time::SystemTime::now().duration_since(web_time::UNIX_EPOCH).map_or(1, |d| d.as_nanos() as u64)
@@ -518,6 +531,25 @@ fn main() {
             app.born.clear();
             let times = [0.02, 0.15, 0.32, 0.6, 1.1];
             engine::headless::snapshot_strip(&mut app, 520, 600, &times, path.as_ref());
+            println!("wrote {path}");
+            return;
+        }
+        if let Some(i) = args.iter().position(|a| a == "--snapshot-digits") {
+            // Very close up, so the digits are drawn far above their atlas size:
+            // light and dark digits with their shadows, and abbreviated values.
+            let path = args.get(i + 1).map_or("digits.png", String::as_str).to_string();
+            let mut app = BlobApp::new(Tuner::unsaved(), 7);
+            let c = &mut app.tuner.current;
+            (c.mode, c.ring, c.rim, c.well, c.centre_follow, c.exclude) = (0, 90.0, 86.0, 0.0, 0.0, false);
+            app.reset();
+            let f = &mut app.game.field;
+            *f = blob::Field::new();
+            for (k, v) in DIGIT_VALUES.into_iter().enumerate() {
+                let (col, row) = ((k % 3) as f32 - 1.0, (k / 3) as f32 - 1.0);
+                f.add(k as u8 % 6, Value::pow2(v), Vec2::new(col * 54.0, row * 54.0 - 16.0));
+            }
+            app.born.clear();
+            engine::headless::snapshot_strip(&mut app, 900, 900, &[0.02], path.as_ref());
             println!("wrote {path}");
             return;
         }

@@ -13,13 +13,16 @@
 mod field;
 mod game;
 mod rng;
+mod value;
 
 #[cfg(test)]
 mod tests;
 
 pub use field::{Blob, Event, Field, Merge, Pending, merged_value};
 pub use game::{Game, Rules};
+pub use num_bigint::BigUint;
 pub use rng::Rng;
+pub use value::Value;
 
 /// How many colour classes exist. Only identical blobs (same group, same
 /// value) interact.

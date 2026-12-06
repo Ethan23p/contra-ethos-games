@@ -2,6 +2,8 @@
 
 use glam::Vec2;
 
+use num_bigint::BigUint;
+
 use crate::*;
 
 const DT: f32 = 1.0 / 120.0;
@@ -26,8 +28,8 @@ fn row(field: &mut Field, blobs: &[(u8, u32)], gap: f32) -> Vec<u32> {
     blobs.iter().enumerate().map(|(i, &(g, v))| field.add(g, v, Vec2::new(start + gap * i as f32, 0.0))).collect()
 }
 
-fn values(field: &Field) -> Vec<u32> {
-    let mut v: Vec<u32> = field.blobs.iter().map(|b| b.value).collect();
+fn values(field: &Field) -> Vec<Value> {
+    let mut v: Vec<Value> = field.blobs.iter().map(|b| b.value).collect();
     v.sort();
     v
 }
@@ -314,7 +316,7 @@ fn seeding_opens_with_10_to_13_blobs_of_values_2_to_8() {
         let mut f = Field::new();
         f.seed(&p, &mut Rng::new(seed), GROUPS);
         assert!((10..=13).contains(&f.blobs.len()));
-        assert!(f.blobs.iter().all(|b| [2, 4, 8].contains(&b.value) && b.group < GROUPS));
+        assert!(f.blobs.iter().all(|b| [2, 4, 8].iter().any(|&v| b.value == v) && b.group < GROUPS));
     }
 }
 
@@ -395,7 +397,7 @@ fn merging_a_launched_blob_that_grazes_another_colour_first_still_waits() {
     run(&mut f, &p, 0.2);
     assert!(f.merges.is_empty(), "still within the delay");
     run(&mut f, &p, 1.0);
-    assert!(values(&f).contains(&4), "{:?}", values(&f));
+    assert!(values(&f).iter().any(|v| *v == 4), "{:?}", values(&f));
 }
 
 #[test]
@@ -412,7 +414,7 @@ fn merging_with_the_delay_on_the_whole_clump_the_jolt_triggers_nothing_early() {
     run(&mut f, &p, 0.2);
     assert!(f.merges.is_empty());
     run(&mut f, &p, 1.0);
-    assert!(values(&f).contains(&8), "{:?}", values(&f));
+    assert!(values(&f).iter().any(|v| *v == 8), "{:?}", values(&f));
 }
 
 #[test]
@@ -458,7 +460,7 @@ fn merging_a_merged_blob_waits_the_chain_delay_before_merging_again() {
         t += DT;
         for e in f.take_events() {
             match e {
-                Event::Merged { value: 4, .. } => made = Some(t),
+                Event::Merged { value, .. } if value == 4 => made = Some(t),
                 Event::MergeBegan { .. } if made.is_some() => began_after = Some(t),
                 _ => {}
             }
@@ -584,11 +586,11 @@ fn draw_queued_values_the_pool_no_longer_allows_are_rerolled() {
     let mut blobs = bystanders();
     blobs.push((0, 128, Vec2::new(0.0, 150.0)));
     let mut g = game(&p, &blobs);
-    g.queue = vec![(1, 2), (2, 16)];
+    g.queue = vec![(1, Value::from(2)), (2, Value::from(16))];
     g.step(&p, DT);
     let pool = g.pool();
     assert_eq!(pool, vec![16, 32, 64]);
-    assert_eq!(g.queue[1], (2, 16), "allowed entries stay");
+    assert_eq!(g.queue[1], (2, Value::from(16)), "allowed entries stay");
     assert_eq!(g.queue[0].0, 1, "a re-roll keeps the group");
     assert!(pool.contains(&g.queue[0].1));
 }
@@ -601,8 +603,8 @@ fn scoring_a_merge_of_n_raises_the_combo_by_n_minus_1_and_scores_value_times_com
     let mut g = game(&p, &blobs);
     let events = play(&mut g, &p, 1.0);
     // Three 8s make a 16 and lift the combo from 1 to 3.
-    assert!(events.iter().any(|e| matches!(e, Event::Scored { points: 48, combo: 3, .. })));
-    assert_eq!(g.score, 48);
+    assert!(events.iter().any(|e| matches!(e, Event::Scored { points, combo: 3, .. } if *points == 48u32.into())));
+    assert_eq!(g.score, BigUint::from(48u32));
     assert_eq!(g.combo, 3);
 }
 
@@ -621,7 +623,7 @@ fn scoring_merges_in_quick_succession_build_the_combo() {
     trio(&mut g, 16, 150.0);
     play(&mut g, &p, 0.7);
     // 16 × 3, then 32 × 5.
-    assert_eq!(g.score, 48 + 160);
+    assert_eq!(g.score, BigUint::from(48 + 160u32));
 }
 
 /// Launches a blob and takes it straight back off, so only the launch
@@ -654,7 +656,7 @@ fn scoring_the_combo_counts_merges_over_the_last_3_launches() {
     assert_eq!(g.combo, 1);
     trio(&mut g, 16, 150.0);
     play(&mut g, &p, 0.7);
-    assert_eq!(g.score, 48 + 32 * 3);
+    assert_eq!(g.score, BigUint::from(48 + 32 * 3u32));
 }
 
 #[test]
@@ -689,8 +691,8 @@ fn nova_a_merge_leaving_one_blob_scores_2000_and_seeds_12_of_its_value_or_half()
         g.step(&p, DT);
         events.extend(g.take_events());
     }
-    assert!(events.iter().any(|e| matches!(e, Event::Nova { value: 16, bonus: 2000, .. })));
-    assert_eq!(g.score, 48 + 2000);
+    assert!(events.iter().any(|e| matches!(e, Event::Nova { value, bonus: 2000, .. } if *value == 16)));
+    assert_eq!(g.score, BigUint::from(48 + 2000u32));
     assert_eq!(g.field.blobs.len(), 12);
     assert!(g.field.blobs.iter().all(|b| b.value == 16 || b.value == 8));
 }
@@ -708,7 +710,7 @@ fn nova_takes_the_last_blob_of_a_group_whatever_else_is_on_the_field() {
     let p = calm();
     let mut g = trio_among_others(&p);
     let events = play(&mut g, &p, 1.0);
-    assert!(events.iter().any(|e| matches!(e, Event::Nova { value: 16, .. })));
+    assert!(events.iter().any(|e| matches!(e, Event::Nova { value, .. } if *value == 16)));
 }
 
 #[test]
@@ -764,13 +766,13 @@ fn opening_two_launches_teach_a_merge_and_a_nova() {
             let mut g = Game::new(&p, Rules::default(), seed);
             assert_eq!(g.groups, 1);
             assert!(g.field.blobs.iter().all(|b| b.group == 0));
-            assert_eq!(g.queue, vec![(0, 2), (0, 4)]);
+            assert_eq!(g.queue, vec![(0, Value::from(2)), (0, Value::from(4))]);
             let mut events = Vec::new();
             for at in [0.3, 2.1] {
                 g.launch(&p, at);
                 events.extend(play(&mut g, &p, 6.0));
             }
-            let novas = events.iter().filter(|e| matches!(e, Event::Nova { value: 16, .. })).count();
+            let novas = events.iter().filter(|e| matches!(e, Event::Nova { value, .. } if *value == 16)).count();
             assert_eq!(novas, 1, "m = {m}, seed {seed}");
             assert_eq!(g.queue[0].0, 1, "the next launch brings the second group");
             assert_eq!(g.groups, 1, "which isn't in play until it's launched");
@@ -958,4 +960,47 @@ fn a_finished_or_broken_save_starts_fresh() {
     assert!(Game::from_save(Rules::default(), &save[..save.len() / 2]).is_none());
     game.over = true;
     assert!(Game::from_save(Rules::default(), &game.to_save()).is_none());
+}
+
+/// Values double without end: a merge past every machine integer still
+/// doubles exactly, scores exactly, and survives a save.
+#[test]
+fn merging_doubles_past_every_machine_integer() {
+    let p = calm();
+    let mut g = game(&p, &bystanders());
+    let huge = Value::pow2(200);
+    for dx in [-40.0, 0.0, 40.0] {
+        g.field.add(1, huge, Vec2::new(dx, 300.0));
+    }
+    let events = play(&mut g, &p, 1.0);
+    let made = events.iter().find_map(|e| match e {
+        Event::Merged { value, .. } => Some(*value),
+        _ => None,
+    });
+    assert_eq!(made, Some(Value::pow2(201)));
+    assert_eq!(g.peak(), Value::pow2(201));
+    // Three blobs lift the combo to 3: 2^201 × 3, every digit kept.
+    let points = (BigUint::from(1u8) << 201u32) * 3u32;
+    assert!(events.iter().any(|e| matches!(e, Event::Scored { points: p, .. } if *p == points)));
+    // The bystanders fall out of the pool, so the merged blob may nova too.
+    let novas = events.iter().filter(|e| matches!(e, Event::Nova { .. })).count() as u64;
+    assert_eq!(g.score, points + novas * g.rules.nova_bonus);
+    // The pool follows the peak up.
+    assert_eq!(g.pool().last(), Some(&Value::pow2(200)));
+
+    let back = Game::from_save(Rules::default(), &g.to_save()).expect("a save");
+    assert_eq!(back.peak(), Value::pow2(201));
+    assert_eq!(back.score, g.score);
+}
+
+#[test]
+fn values_read_and_write_as_exact_numbers() {
+    assert_eq!(Value::from(8).to_string(), "8");
+    assert_eq!(Value::pow2(64).to_string(), "18446744073709551616");
+    assert_eq!("18446744073709551616".parse(), Ok(Value::pow2(64)));
+    assert_eq!("1024".parse(), Ok(Value::pow2(10)));
+    assert!("12".parse::<Value>().is_err(), "not a power of two");
+    assert!("0".parse::<Value>().is_err());
+    assert!(Value::pow2(40) > 1u32 << 31);
+    assert!(Value::from(8) < 9);
 }

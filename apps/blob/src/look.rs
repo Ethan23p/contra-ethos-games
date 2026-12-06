@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::sync::RwLock;
 
-use blob::Rng;
+use blob::{Rng, Value};
 use engine::glam::Vec2;
 use engine::palette::{self, mix, role, spectrum};
-use engine::{Goo, Shapes};
+use engine::{Goo, Shapes, number};
 
 use crate::config::Config;
 
@@ -113,13 +113,13 @@ fn walk(r: &mut Ramps, t: &palette::Theme) {
     r.walked = Some((t.palette.name.clone(), r.saturation));
 }
 
-pub fn blob_color(group: u8, value: u32) -> [f32; 4] {
+pub fn blob_color(group: u8, value: Value) -> [f32; 4] {
     let t = palette::current();
     let mut r = ramps();
     walk(&mut r, &t);
     let g = group as usize;
     if let Some(runs) = r.runs.get(g) {
-        let at = spectrum::wave(value, r.half_period);
+        let at = spectrum::wave_doublings(value.exp(), r.half_period);
         return if r.smooth {
             spectrum::smooth_along(&t, runs, at)
         } else {
@@ -129,7 +129,7 @@ pub fn blob_color(group: u8, value: u32) -> [f32; 4] {
         };
     }
     // No slices: the piece colour, lightening toward text a step per doubling.
-    let k = (value.max(1).ilog2() as f32 * 0.07).min(0.6);
+    let k = (value.exp() as f32 * 0.07).min(0.6);
     let pos = r.pieces.get(g).copied().unwrap_or(g);
     mix(t.nth(role::PIECES, pos), t.color(TEXT), k)
 }
@@ -138,7 +138,7 @@ pub fn blob_color(group: u8, value: u32) -> [f32; 4] {
 pub struct Drawn {
     pub id: u32,
     pub group: u8,
-    pub value: u32,
+    pub value: Value,
     pub pos: Vec2,
     /// Drawn radius, effects included.
     pub r: f32,
@@ -146,7 +146,7 @@ pub struct Drawn {
 }
 
 /// The goo style for a blob. Gold marks the peak.
-pub fn style(c: &Config, group: u8, value: u32, gold: bool, r: f32) -> Goo {
+pub fn style(c: &Config, group: u8, value: Value, gold: bool, r: f32) -> Goo {
     let mut g =
         Goo { fill: blob_color(group, value), blend: r * c.blend, link_radius: r * c.link_width, ..Goo::default() };
     if gold && c.glimmer {
@@ -227,10 +227,10 @@ fn sweep(time: f32, period: f32, extent: f32) -> f32 {
 }
 
 /// The field's blobs as goo, their values on top, and glimmer on the peak.
-pub fn draw_field(s: &mut Shapes, c: &Config, blobs: &[Drawn], bonds: &[(u32, u32)], peak: u32, time: f32) {
+pub fn draw_field(s: &mut Shapes, c: &Config, blobs: &[Drawn], bonds: &[(u32, u32)], peak: Option<Value>, time: f32) {
     for (members, links) in groups(blobs, bonds, c.blend) {
         let first = &blobs[members[0]];
-        let gold = first.value == peak;
+        let gold = Some(first.value) == peak;
         let mut st = style(c, first.group, first.value, gold, c.radius * c.drawn);
         if gold {
             let extent =
@@ -243,10 +243,10 @@ pub fn draw_field(s: &mut Shapes, c: &Config, blobs: &[Drawn], bonds: &[(u32, u3
     for b in blobs {
         // Merging blobs fade their numbers as they flow together.
         let fade = if b.merging.is_some() { 0.3 } else { 1.0 };
-        number(s, c, b.pos, b.r, b.group, b.value, b.value == peak && c.glimmer, fade);
+        number(s, c, b.pos, b.r, b.group, b.value, Some(b.value) == peak && c.glimmer, fade);
     }
     if c.glimmer {
-        for b in blobs.iter().filter(|b| b.value == peak) {
+        for b in blobs.iter().filter(|b| Some(b.value) == peak) {
             sparkles(s, b.id, b.pos, b.r, time, c.sparkles.max(0) as u32, c.glint_rate, c.glimmer_strength);
         }
     }
@@ -254,7 +254,7 @@ pub fn draw_field(s: &mut Shapes, c: &Config, blobs: &[Drawn], bonds: &[(u32, u3
 
 /// A lone blob, as in the launcher or the queue.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_one(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value: u32, gold: bool, time: f32) {
+pub fn draw_one(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value: Value, gold: bool, time: f32) {
     let mut st = style(c, group, value, gold, r);
     if gold {
         st.sheen_at = sweep(time, c.glimmer_period, 1.0);
@@ -264,17 +264,17 @@ pub fn draw_one(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value:
 }
 
 /// A blob's value in light or dark digits, whichever reads best on the blob,
-/// with the configured outline in the other one, or gold on the peak. Light
-/// digits also get the configured drop shadow. Glyph outlines sit outside the
+/// with its outline and drop shadow in the other one, or gold on the peak.
+/// The number fits the blob less the padding. Glyph outlines sit outside the
 /// stroke.
 #[allow(clippy::too_many_arguments)]
-fn number(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value: u32, gold: bool, fade: f32) {
-    let text = value.to_string();
-    let size = r * if text.len() >= 3 { 0.68 } else { 0.94 };
+fn number(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value: Value, gold: bool, fade: f32) {
+    let text = number::abbreviate(value);
+    let size = s.text_size_in_circle(&text, r * (1.0 - c.digit_padding)).min(r * c.digit_max).max(0.0);
     let ink = palette::legible_on(blob_color(group, value), &DIGITS);
     let other = if ink == DIGITS[0] { DIGITS[1] } else { DIGITS[0] };
     let edge = if gold { GOLD } else { other };
-    if c.digit_shadow > 0.0 && (ink == DIGITS[0] || gold) {
+    if c.digit_shadow > 0.0 {
         let at = pos + Vec2::new(c.digit_shadow_x, c.digit_shadow_y) * size;
         let width = if c.digit_outline > 0.0 { size * c.digit_outline_width } else { 0.0 };
         let color = rgba(edge, c.digit_shadow * fade);
