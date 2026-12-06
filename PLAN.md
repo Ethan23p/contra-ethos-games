@@ -84,6 +84,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [x] Glimmer: peak blobs get a gold rim, a sheen that sweeps across and waits out of sight before looping, and glints that move only while dark. Every look constant is in the panel's Look and Glimmer groups.
 - [x] Digit treatment: a hard shadow at 80% opacity, shifted 0.065 × digit right and down, with no outline (Ethan, 2026-10-31).
 - [x] Phone pass on the look, and on the dice slots and layout (Ethan, 2026-10-31).
+- [x] Digit pass (2026-12-06): the shadow takes the colour opposite the digits (light digits get a dark shadow, dark digits a light one); values abbreviate from five digits (16384 is 16k, then M, B, T, aa, ab, … without end, `engine::number`); values have no ceiling (`blob::Value` keeps the exponent, the score is an exact big integer); digits fit the blob less a padding, capped at a largest size; the pool line shows only its lowest and highest values; text edges are smooth at any size (the glyph atlas is supersampled 8× and baked at build time by `crates/engine/build.rs`).
 
 ### 4. Publish
 - [x] Release builds: a 1.25 MB gzipped budget per game that fails the deploy (`web/build.sh`), a loading screen, and a message when WebGPU isn't available or finds no adapter.
@@ -120,6 +121,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 - [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
 - [ ] Check the loading screen and the no-WebGPU message on screen; neither has been seen yet.
 - [ ] Phase 5 design pass, when Ethan calls it.
+- [ ] Ethan's phone pass on the digit pass: shadow opacity on dark digits, the padding and largest size, and whether the score should abbreviate sooner (it's written out to 9 digits now).
 
 ## Open decisions
 
@@ -185,3 +187,5 @@ None right now.
 | 2026-12-03 | Palette system: colours have generated Tailwind-style names (`chasm.cyan-78`: hue family plus OKLCH lightness ×100); tags are three scores (lightness, chroma, hue), not a hierarchy; roles are weighted scoring rules, with pins by hand; dice and blobs share one set of piece colours. Chasm is the first palette. | Ethan's calls on the plan doc: names that say how a colour behaves, scores over hierarchies ("hierarchies are scoring but less precise"), and one look across the games. |
 | 2026-12-05 | Blob value colours follow palette slices on a wave (dark at 2, light at 64, dark at 2048), blended smoothly; slices are stored in the palette's `.tags` file and shuffled across groups per game. | Ethan chose the wave ("C") and tuned six slices in the gallery's Slices page; slices belong to the palette so a new palette brings its own ramps. |
 | 2026-12-03 | Blob groups draw their colours per game from the piece colours, farthest-apart with jitter, saved with the game; blob digits pick light or dark by contrast. | Ethan: blob groups have no order, "variety would be better than a strict order". On Chasm the light pieces made white digits unreadable. |
+| 2026-12-06 | Numbers abbreviate from five digits by dropping the remainder (16k, 131k, 1M), with suffixes k, M, B, T and then aa, ab, … zz, aaa, … that never run out (`engine::number`). Blob values are kept as exponents and the score as an exact big integer (num-bigint), so there's no largest value. | Ethan: "don't assume about the highest value a player will ever reach". Before this, values saturated at 2^32, reachable in about a hundred good launches. Letter pairs are the idle-game convention and never run out; named scales (Qa, Qi, …) end at 10^303. |
+| 2026-12-06 | The glyph atlas is baked at build time (`crates/engine/build.rs`) from 8× supersampled distance fields, instead of built at startup from a 64 px bitmap. | The 64 px bitmap's pixel steps showed as jagged edges on large digits. Baking makes the finer field free at page load (it was about 10 ms to build before; 8× would be seconds), for about 100 KB more gzipped wasm. |

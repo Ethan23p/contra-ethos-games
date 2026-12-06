@@ -4,10 +4,15 @@
 //! Everything a player sees is drawn from our own primitives (see CLAUDE.md), so
 //! this crate grows by adding primitives to [`Shapes`], not by wrapping UI kits.
 
+/// Baked by build.rs; compiled here only so its tests run.
+#[cfg(test)]
+#[allow(dead_code)]
+mod atlas;
 mod goo;
 mod gpu;
 mod input;
 mod menu;
+pub mod number;
 pub mod palette;
 mod panel;
 mod runner;

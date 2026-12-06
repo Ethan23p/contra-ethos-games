@@ -159,6 +159,12 @@ pub fn smooth_along(t: &Theme, runs: &[(usize, f32)], s: f32) -> [f32; 4] {
 /// Where value `v` (a power of two, 2 and up) sits on a slice, 0–1: dark at 2,
 /// light `half_period` doublings later, dark again as many doublings on.
 pub fn wave(v: u32, half_period: f32) -> f32 {
-    let steps = (v.max(2) as f32).log2() - 1.0;
+    wave_doublings(v.max(1).ilog2(), half_period)
+}
+
+/// [`wave`] for the value 2^`doublings`, so values past any integer type
+/// still have a place on it.
+pub fn wave_doublings(doublings: u32, half_period: f32) -> f32 {
+    let steps = doublings.max(1) as f32 - 1.0;
     (1.0 - (std::f32::consts::PI * steps / half_period.max(0.1)).cos()) * 0.5
 }

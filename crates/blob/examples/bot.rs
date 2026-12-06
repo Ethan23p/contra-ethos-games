@@ -4,7 +4,7 @@
 //! (`apps/blob/src/config.rs`). Blind play won't match a person's score; compare
 //! runs against each other.
 
-use blob::{Event, Game, Physics, Rng, Rules};
+use blob::{Event, Game, Physics, Rng, Rules, Value};
 
 const DT: f32 = 1.0 / 120.0;
 /// Seconds between launches.
@@ -50,7 +50,7 @@ fn shipped() -> Physics {
 /// The opening played patiently: a launch every 3 s, two launches only. Then
 /// what the nova leaves, 10 s on, untouched.
 fn opening(p: &Physics, r: &Rules) {
-    let (mut hits, mut most, mut blobs, mut peak) = (0, 0, 0, 0);
+    let (mut hits, mut most, mut blobs, mut peak) = (0, 0, 0, Value::ONE);
     let mut aim = Rng::new(9);
     for seed in 0..GAMES {
         let mut g = Game::new(p, r.clone(), seed);
@@ -94,7 +94,8 @@ fn main() {
     for seed in 0..GAMES {
         let mut g = Game::new(&p, r.clone(), seed);
         let mut aim = Rng::new(seed ^ 0xb07);
-        let (mut t, mut beat, mut launches, mut novas, mut peak, mut most, mut first) = (0.0, 0.0, 0, 0, 0, 0, None);
+        let (mut t, mut beat, mut launches, mut novas, mut peak, mut most, mut first) =
+            (0.0, 0.0, 0, 0, Value::ONE, 0, None);
         while t < LIMIT && !g.over {
             g.step(&p, DT);
             t += DT;
@@ -111,7 +112,15 @@ fn main() {
                 g.launch(&p, aim.unit() as f32 * std::f32::consts::TAU);
             }
         }
-        rows.push((launches as f32, novas as f32, peak as f32, most as f32, g.groups as f32, g.widened as f32, t));
+        rows.push((
+            launches as f32,
+            novas as f32,
+            peak.exp() as f32,
+            most as f32,
+            g.groups as f32,
+            g.widened as f32,
+            t,
+        ));
         if seed == 0 {
             println!("first nova at {first:?} s");
         }
@@ -126,7 +135,7 @@ fn main() {
         "median of {GAMES}: {} launches, {} novas, peak {}, most blobs {}, {} groups, pool +{}, {:.0} s",
         mid(|r| r.0),
         mid(|r| r.1),
-        mid(|r| r.2),
+        Value::pow2(mid(|r| r.2) as u32),
         mid(|r| r.3),
         mid(|r| r.4),
         mid(|r| r.5),

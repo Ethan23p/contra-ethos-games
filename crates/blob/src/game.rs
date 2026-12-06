@@ -6,13 +6,15 @@ use std::fmt::Write;
 use glam::Vec2;
 
 use crate::field::take;
-use crate::{Event, Field, GROUPS, Physics, Rng};
+use num_bigint::BigUint;
+
+use crate::{Event, Field, GROUPS, Physics, Rng, Value};
 
 /// Every gameplay constant. `Default` is the spec's shipped set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rules {
-    /// The pool's ceiling never drops below this value; past it, the ceiling
-    /// is half the peak.
+    /// The pool's ceiling never drops below this value (rounded down to a
+    /// power of two); past it, the ceiling is half the peak.
     pub ceiling: u32,
     /// How many values the pool holds at first.
     pub window: usize,
@@ -69,10 +71,11 @@ impl Rules {
     /// Pool window: the values the launcher may draw, lowest first. Ceiling =
     /// max(8, peak ÷ 2); `window` + `widened` consecutive values counting down
     /// from it, never below 2.
-    pub fn pool(&self, peak: u32, widened: u32) -> Vec<u32> {
-        let ceiling = self.ceiling.max(2).max(peak / 2).ilog2();
+    pub fn pool(&self, peak: impl Into<Value>, widened: u32) -> Vec<Value> {
+        let peak = peak.into();
+        let ceiling = Value::at_most(self.ceiling.max(2) as u64).max(peak.halved()).exp();
         let count = (self.window.max(1) + widened as usize).min(ceiling as usize);
-        (ceiling + 1 - count as u32..=ceiling).map(|k| 1 << k).collect()
+        (ceiling + 1 - count as u32..=ceiling).map(Value::pow2).collect()
     }
 }
 
@@ -81,7 +84,7 @@ pub struct Game {
     pub field: Field,
     pub rules: Rules,
     /// The launcher's queue of (group, value), the head on the launcher.
-    pub queue: Vec<(u8, u32)>,
+    pub queue: Vec<(u8, Value)>,
     /// Entries due next, ahead of the draw: the opening, and groups on their
     /// way in. A value of 0 is drawn when its turn comes.
     pub script: Vec<(u8, u32)>,
@@ -97,7 +100,8 @@ pub struct Game {
     /// Whether a nova may fire: one per launch, so a seed that merges down
     /// can't set off the next.
     pub charged: bool,
-    pub score: u64,
+    /// Exact, however long the game runs.
+    pub score: BigUint,
     pub combo: u32,
     /// Combo credit per launch window, oldest first, the current one last.
     /// A window runs from one launch to the moment before the next.
@@ -118,8 +122,8 @@ impl Game {
         let mut rng = Rng::new(seed);
         let mut field = Field::new();
         let m = p.m.max(2);
-        let mut values = [(2, m - 1), (4, m - 2), (8, m - 1)].into_iter().flat_map(|(v, n)| vec![v; n]);
-        field.scatter(p, &mut rng, Vec2::ZERO, 3 * m - 4, 1, |_| values.next().unwrap());
+        let mut values = [(1, m - 1), (2, m - 2), (3, m - 1)].into_iter().flat_map(|(v, n)| vec![v; n]);
+        field.scatter(p, &mut rng, Vec2::ZERO, 3 * m - 4, 1, |_| Value::pow2(values.next().unwrap()));
         let mut script = vec![(0, 2), (0, 4)];
         if rules.max_groups > 1 {
             script.push((1, 0));
@@ -134,7 +138,7 @@ impl Game {
             record: 3,
             raises: 0,
             charged: true,
-            score: 0,
+            score: BigUint::ZERO,
             combo: 1,
             windows: vec![0],
             outside: Vec::new(),
@@ -235,17 +239,17 @@ impl Game {
     }
 
     /// The highest value on the field.
-    pub fn peak(&self) -> u32 {
-        self.field.blobs.iter().map(|b| b.value).max().unwrap_or(1)
+    pub fn peak(&self) -> Value {
+        self.field.blobs.iter().map(|b| b.value).max().unwrap_or(Value::ONE)
     }
 
     /// The pool's window, and with Exclude off, any lower values still on the
     /// field.
-    pub fn pool(&self) -> Vec<u32> {
+    pub fn pool(&self) -> Vec<Value> {
         let mut pool = self.rules.pool(self.peak(), self.widened);
         if !self.rules.exclude {
             let floor = pool[0];
-            let mut low: Vec<u32> = self.field.blobs.iter().map(|b| b.value).filter(|&v| v < floor).collect();
+            let mut low: Vec<Value> = self.field.blobs.iter().map(|b| b.value).filter(|&v| v < floor).collect();
             low.sort_unstable();
             low.dedup();
             low.extend(pool);
@@ -256,7 +260,7 @@ impl Game {
 
     /// Draw: a uniform group, and a value from the pool weighted
     /// 1 / falloff^i, i counting steps above the floor.
-    fn draw(&mut self, pool: &[u32]) -> u32 {
+    fn draw(&mut self, pool: &[Value]) -> Value {
         let weights: Vec<f64> = (0..pool.len()).map(|i| self.rules.falloff.powi(-(i as i32))).collect();
         pool[self.rng.weighted(&weights)]
     }
@@ -277,7 +281,7 @@ impl Game {
             } else {
                 self.script.remove(0)
             };
-            let value = if value == 0 { self.draw(&pool) } else { value };
+            let value = if value == 0 { self.draw(&pool) } else { Value::from(value) };
             self.queue.push((group, value));
         }
     }
@@ -334,8 +338,8 @@ impl Game {
             if let &Event::Merged { blob, value, count, at, .. } = e {
                 *self.windows.last_mut().unwrap() += count.saturating_sub(1) as u32;
                 self.combo = 1 + self.windows.iter().sum::<u32>();
-                let points = value as u64 * self.combo as u64;
-                self.score += points;
+                let points = value.big() * self.combo;
+                self.score += &points;
                 self.events.push(Event::Scored { blob, points, combo: self.combo, at });
             }
         }
@@ -366,7 +370,7 @@ impl Game {
     /// Difficulty: each `interval` doublings of the record peak, one lever,
     /// chosen at random by weight from those with room left.
     fn difficulty(&mut self) {
-        let level = self.peak().ilog2();
+        let level = self.peak().exp();
         // A nova's seed merging down earned nothing.
         if !self.charged {
             self.record = self.record.max(level);
@@ -383,7 +387,8 @@ impl Game {
 
     fn rise(&mut self) {
         let (r, peak) = (&self.rules, self.peak());
-        let next = self.script.iter().chain(&self.queue).map(|e| e.0 + 1).fold(self.groups, u8::max);
+        let groups = self.script.iter().map(|e| e.0).chain(self.queue.iter().map(|e| e.0));
+        let next = groups.map(|g| g + 1).fold(self.groups, u8::max);
         let group = if next < r.max_groups { r.group_lever } else { 0.0 };
         let wider = r.pool(peak, self.widened + 1).len() > r.pool(peak, self.widened).len();
         let pool = if wider { r.pool_lever } else { 0.0 };
@@ -422,7 +427,7 @@ impl Game {
         let value = b.value;
         let count = self.rules.nova_blobs * self.groups as usize;
         self.field.scatter(p, &mut self.rng, b.pos, count, self.groups, |rng| {
-            if rng.below(2) == 0 { value } else { (value / 2).max(2) }
+            if rng.below(2) == 0 { value } else { value.halved().max(Value::pow2(1)) }
         });
         self.events.push(Event::Nova { value, at: b.pos, bonus: self.rules.nova_bonus });
     }
@@ -441,7 +446,7 @@ impl Game {
         }
         if self.outside.iter().any(|&(_, t)| t >= self.rules.grace) {
             self.over = true;
-            self.events.push(Event::Ended { score: self.score });
+            self.events.push(Event::Ended { score: self.score.clone() });
         }
     }
 

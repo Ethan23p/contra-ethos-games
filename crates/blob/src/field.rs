@@ -5,7 +5,9 @@ use std::str::SplitAsciiWhitespace;
 
 use glam::Vec2;
 
-use crate::{Physics, Rng};
+use num_bigint::BigUint;
+
+use crate::{Physics, Rng, Value};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Blob {
@@ -13,7 +15,7 @@ pub struct Blob {
     pub id: u32,
     pub group: u8,
     /// 1, 2, 4, 8, …
-    pub value: u32,
+    pub value: Value,
     pub pos: Vec2,
     pub vel: Vec2,
     /// The merge it's converging in, if any.
@@ -63,14 +65,14 @@ pub enum Event {
     Merged {
         merge: u32,
         blob: u32,
-        value: u32,
+        value: Value,
         count: usize,
         at: Vec2,
     },
     /// A merge scored `points` at combo `combo`; `blob` is the merged blob.
     Scored {
         blob: u32,
-        points: u64,
+        points: BigUint,
         combo: u32,
         at: Vec2,
     },
@@ -78,19 +80,19 @@ pub enum Event {
     Excluded {
         blob: u32,
         group: u8,
-        value: u32,
+        value: Value,
         at: Vec2,
     },
     /// A merge left one blob of its group: it scored `bonus` and became a
     /// fresh seed.
     Nova {
-        value: u32,
+        value: Value,
         at: Vec2,
         bonus: u64,
     },
     /// A blob stayed outside the rim for the grace period.
     Ended {
-        score: u64,
+        score: BigUint,
     },
 }
 
@@ -169,7 +171,8 @@ impl Field {
     }
 
     /// Adds a blob at rest. Returns its id.
-    pub fn add(&mut self, group: u8, value: u32, pos: Vec2) -> u32 {
+    pub fn add(&mut self, group: u8, value: impl Into<Value>, pos: Vec2) -> u32 {
+        let value = value.into();
         let id = self.id();
         self.blobs.push(Blob { id, group, value, pos, vel: Vec2::ZERO, merging: None, launched: false, wait: 0.0 });
         id
@@ -178,7 +181,7 @@ impl Field {
     /// Launch: a blob from the ring at `angle`, moving toward the centre at the
     /// fixed launch speed. It's a field blob from the start, under the same
     /// forces as every other.
-    pub fn launch(&mut self, p: &Physics, angle: f32, group: u8, value: u32) -> u32 {
+    pub fn launch(&mut self, p: &Physics, angle: f32, group: u8, value: impl Into<Value>) -> u32 {
         let dir = Vec2::from_angle(angle);
         let id = self.add(group, value, self.centre + dir * p.ring);
         let blob = self.blobs.last_mut().unwrap();
@@ -191,7 +194,7 @@ impl Field {
     /// loosely around the centre.
     pub fn seed(&mut self, p: &Physics, rng: &mut Rng, groups: u8) {
         let count = 10 + rng.below(4);
-        self.scatter(p, rng, self.centre, count, groups, |rng| 2 << rng.below(3));
+        self.scatter(p, rng, self.centre, count, groups, |rng| Value::pow2(1 + rng.below(3) as u32));
     }
 
     /// Adds `count` blobs in the first `groups` groups, values from `value`,
@@ -204,7 +207,7 @@ impl Field {
         at: Vec2,
         count: usize,
         groups: u8,
-        mut value: impl FnMut(&mut Rng) -> u32,
+        mut value: impl FnMut(&mut Rng) -> Value,
     ) {
         let golden = std::f32::consts::PI * (3.0 - 5f32.sqrt());
         let mut k = 0;
@@ -588,7 +591,7 @@ impl Field {
 
 /// A merge of `count` blobs multiplies value by 2^(count − m + 1): it doubles at
 /// m and doubles again for each blob over m.
-pub fn merged_value(value: u32, count: usize, m: usize) -> u32 {
-    let doublings = (count + 1).saturating_sub(m).clamp(1, 31) as u32;
-    value.saturating_mul(1 << doublings)
+pub fn merged_value(value: impl Into<Value>, count: usize, m: usize) -> Value {
+    let doublings = (count + 1).saturating_sub(m).max(1);
+    value.into().doubled(doublings.try_into().unwrap_or(u32::MAX))
 }

@@ -161,6 +161,15 @@ impl Shapes {
         FONT.width(text, size)
     }
 
+    /// The font size at which one line of `text`, as [`Shapes::text`] centres
+    /// it, just fits in a circle of `radius`: the corners of its box (advance
+    /// width by cap height) touch the circle, so the glyphs themselves come
+    /// close to it but stay inside.
+    pub fn text_size_in_circle(&self, text: &str, radius: f32) -> f32 {
+        let half = Vec2::new(FONT.width(text, 1.0), FONT.cap_height * Font::scale(1.0)) * 0.5;
+        if half.length() > 0.0 { radius / half.length() } else { 0.0 }
+    }
+
     /// Records that instances `start..end` of `layer` were just pushed,
     /// extending the last batch when it's the same layer.
     pub(crate) fn mark(&mut self, layer: Layer, start: usize, end: usize) {
@@ -302,7 +311,7 @@ impl ShapeRenderer {
                 view_formats: &[],
             },
             Default::default(),
-            &font.atlas,
+            font.atlas,
         );
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("glyph atlas"),
@@ -477,6 +486,16 @@ mod tests {
         assert_eq!(v.to_screen(Vec2::ZERO), Vec2::new(200.0, 200.0));
         let p = Vec2::new(3.0, -4.0);
         assert!((v.to_world(v.to_screen(p)) - p).length() < 1e-5);
+    }
+
+    #[test]
+    fn text_in_circle_touches_it() {
+        let s = Shapes::default();
+        for text in ["2", "2048", "131k"] {
+            let size = s.text_size_in_circle(text, 10.0);
+            let half = Vec2::new(s.text_width(size, text), FONT.cap_height * Font::scale(size)) * 0.5;
+            assert!((half.length() - 10.0).abs() < 1e-3, "{text}");
+        }
     }
 
     #[test]
