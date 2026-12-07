@@ -13,7 +13,7 @@ const BEAT: f32 = 0.7;
 const LIMIT: f32 = 600.0;
 const GAMES: u64 = 40;
 
-/// A game's launches, novas, peak, most blobs, groups, pool gain and seconds.
+/// A game's launches, novas, peak, most blobs, groups, pool size and seconds.
 type Row = (f32, f32, f32, f32, f32, f32, f32);
 
 fn shipped() -> Physics {
@@ -80,9 +80,10 @@ fn main() {
         match k {
             "m" => p.m = v as usize,
             "nova_blobs" => r.nova_blobs = v as usize,
-            "interval" => r.interval = v as u32,
-            "group_lever" => r.group_lever = v,
-            "pool_lever" => r.pool_lever = v,
+            "grace_at" => r.grace_at = v as u32,
+            "slip_at" => r.slip_at = v as u32,
+            "slip_every" => r.slip_every = v as u32,
+            "group_at" => r.group_at = v as u32,
             "exclude" => r.exclude = v != 0.0,
             "group_nova" => r.group_nova = v != 0.0,
             _ => panic!("unknown rule {k}"),
@@ -118,7 +119,7 @@ fn main() {
             peak.exp() as f32,
             most as f32,
             g.groups as f32,
-            g.widened as f32,
+            g.pool().len() as f32,
             t,
         ));
         if seed == 0 {
@@ -132,7 +133,7 @@ fn main() {
         v[v.len() / 2]
     };
     println!(
-        "median of {GAMES}: {} launches, {} novas, peak {}, most blobs {}, {} groups, pool +{}, {:.0} s",
+        "median of {GAMES}: {} launches, {} novas, peak {}, most blobs {}, {} groups, pool of {}, {:.0} s",
         mid(|r| r.0),
         mid(|r| r.1),
         Value::pow2(mid(|r| r.2) as u32),

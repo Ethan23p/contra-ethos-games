@@ -40,11 +40,11 @@ pub struct Config {
     pub substeps: i32,
     pub show_bonds: bool,
     pub ceiling: i32,
-    pub window: i32,
     pub exclude: bool,
-    pub interval: i32,
-    pub group_lever: f32,
-    pub pool_lever: f32,
+    pub grace_at: i32,
+    pub slip_at: i32,
+    pub slip_every: i32,
+    pub group_at: i32,
     pub max_groups: i32,
     pub group_nova: bool,
     pub falloff: f32,
@@ -211,11 +211,11 @@ impl Config {
             warn_from: 3,
             warn_count: 0.45,
             ceiling: r.ceiling as i32,
-            window: r.window as i32,
             exclude: r.exclude,
-            interval: r.interval as i32,
-            group_lever: r.group_lever as f32,
-            pool_lever: r.pool_lever as f32,
+            grace_at: r.grace_at as i32,
+            slip_at: r.slip_at as i32,
+            slip_every: r.slip_every as i32,
+            group_at: r.group_at as i32,
             max_groups: r.max_groups as i32,
             group_nova: r.group_nova,
             falloff: r.falloff as f32,
@@ -230,11 +230,11 @@ impl Config {
     pub fn rules(&self) -> Rules {
         Rules {
             ceiling: self.ceiling.max(1) as u32,
-            window: self.window.max(1) as usize,
             exclude: self.exclude,
-            interval: self.interval.max(1) as u32,
-            group_lever: self.group_lever as f64,
-            pool_lever: self.pool_lever as f64,
+            grace_at: self.grace_at.max(1) as u32,
+            slip_at: self.slip_at.max(1) as u32,
+            slip_every: self.slip_every.max(1) as u32,
+            group_at: self.group_at.max(1) as u32,
             max_groups: self.max_groups.clamp(1, blob::GROUPS as i32) as u8,
             group_nova: self.group_nova,
             falloff: self.falloff as f64,
@@ -311,7 +311,6 @@ impl Tunable for Config {
         s.group("Rules")
             .choice("mode", "Merge size m", &["Bonded (3)", "Unbonded (2)"], |c| &mut c.mode)
             .int("ceiling", "Pool ceiling at least", "", 1..=1024, |c| &mut c.ceiling)
-            .int("window", "Pool holds at first", "values", 1..=12, |c| &mut c.window)
             .toggle("exclude", "Exclude blobs below the pool", |c| &mut c.exclude)
             .float("falloff", "Draw falloff per step up", "×", 0.5..=4.0, 0.01, |c| &mut c.falloff)
             .int("queue", "Queue length", "", 1..=6, |c| &mut c.queue)
@@ -321,9 +320,10 @@ impl Tunable for Config {
             .toggle("group_nova", "Nova when one of a group is left", |c| &mut c.group_nova)
             .float("grace", "Grace outside the rim", "s", 0.5..=60.0, 0.1, |c| &mut c.grace);
         s.group("Difficulty")
-            .int("interval", "Rises every", "doublings", 1..=20, |c| &mut c.interval)
-            .float("group_lever", "New group weight", "", 0.0..=10.0, 0.05, |c| &mut c.group_lever)
-            .float("pool_lever", "Wider pool weight", "", 0.0..=10.0, 0.05, |c| &mut c.pool_lever)
+            .int("grace_at", "Pool floor rises from peak", "2^n", 2..=64, |c| &mut c.grace_at)
+            .int("slip_at", "Pool grows again from peak", "2^n", 2..=64, |c| &mut c.slip_at)
+            .int("slip_every", "Pool grows every", "doublings", 1..=20, |c| &mut c.slip_every)
+            .int("group_at", "New group at peak (era end)", "2^n", 3..=64, |c| &mut c.group_at)
             .int("max_groups", "Groups at most", "", 1..=blob::GROUPS as i32, |c| &mut c.max_groups);
         s.group("Cohesion (Lennard-Jones)")
             .float("epsilon", "Cohesion strength ε", "u²/s²", 0.0..=5000.0, 5.0, |c| &mut c.epsilon)

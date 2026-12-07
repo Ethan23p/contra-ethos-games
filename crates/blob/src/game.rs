@@ -16,17 +16,20 @@ pub struct Rules {
     /// The pool's ceiling never drops below this value (rounded down to a
     /// power of two); past it, the ceiling is half the peak.
     pub ceiling: u32,
-    /// How many values the pool holds at first.
-    pub window: usize,
     /// Whether blobs below the pool are excluded from the field. Off, a low
     /// value stays in the pool until its last blob leaves the field.
     pub exclude: bool,
-    /// Difficulty rises each time the record peak doubles this many times.
-    pub interval: u32,
-    /// How likely a rise is to add a group, against the other levers.
-    pub group_lever: f64,
-    /// How likely a rise is to widen the pool by one value.
-    pub pool_lever: f64,
+    /// Grace: from a peak of 2^`grace_at` the pool stops growing, its floor
+    /// rising one value per doubling as its ceiling does.
+    pub grace_at: u32,
+    /// Slip: from a peak of 2^`slip_at` the pool grows by one value every
+    /// `slip_every` doublings (the first at 2^`slip_at`), its floor holding.
+    pub slip_at: u32,
+    pub slip_every: u32,
+    /// A new group arrives at a peak of 2^`group_at`. The stretch from
+    /// `grace_at` to `group_at` is one era; eras repeat after it, each a grace
+    /// and then a slip, each ending on a new group until `max_groups`.
+    pub group_at: u32,
     /// Groups never grow past this.
     pub max_groups: u8,
     /// Draw weight falls by this factor per step above the pool's floor.
@@ -50,11 +53,11 @@ impl Default for Rules {
     fn default() -> Self {
         Self {
             ceiling: 8,
-            window: 3,
             exclude: true,
-            interval: 2,
-            group_lever: 1.0,
-            pool_lever: 1.0,
+            grace_at: 12,
+            slip_at: 19,
+            slip_every: 4,
+            group_at: 24,
             max_groups: GROUPS,
             falloff: 1.25,
             queue: 2,
@@ -68,14 +71,49 @@ impl Default for Rules {
 }
 
 impl Rules {
+    /// The pool's ceiling at a peak, as an exponent: max(ceiling, peak ÷ 2).
+    fn top(&self, peak: u32) -> u32 {
+        Value::at_most(self.ceiling.max(2) as u64).exp().max(peak.saturating_sub(1)).max(1)
+    }
+
+    /// One era's length in doublings, and the slips in each.
+    fn era(&self) -> (u32, u32) {
+        let length = self.group_at.saturating_sub(self.grace_at).max(1);
+        let offset = self.slip_at.saturating_sub(self.grace_at);
+        let slips = length.saturating_sub(offset).div_ceil(self.slip_every.max(1));
+        (length, slips)
+    }
+
+    /// How many values the pool holds at a difficulty `level` (log₂ of the
+    /// record peak, counting only earned doublings). Growth: every value from
+    /// 2 to the ceiling. Grace: held from 2^`grace_at`. Slip: one more every
+    /// `slip_every` doublings from 2^`slip_at`, era after era.
+    pub fn width(&self, level: u32) -> u32 {
+        if level < self.grace_at {
+            return self.top(level);
+        }
+        let (length, slips) = self.era();
+        let (eras, into) = ((level - self.grace_at) / length, (level - self.grace_at) % length);
+        let offset = self.slip_at.saturating_sub(self.grace_at);
+        let now = if into >= offset { ((into - offset) / self.slip_every.max(1) + 1).min(slips) } else { 0 };
+        self.top(self.grace_at) + eras * slips + now
+    }
+
+    /// How many groups are in play at a difficulty `level`: the opening's
+    /// two, and one more at the end of each era, up to `max_groups`.
+    pub fn groups(&self, level: u32) -> u8 {
+        let (length, _) = self.era();
+        let more = if level >= self.group_at { (level - self.group_at) / length + 1 } else { 0 };
+        (2 + more).min(self.max_groups.max(1) as u32) as u8
+    }
+
     /// Pool window: the values the launcher may draw, lowest first. Ceiling =
-    /// max(8, peak ÷ 2); `window` + `widened` consecutive values counting down
+    /// max(8, peak ÷ 2); [`Rules::width`] consecutive values counting down
     /// from it, never below 2.
-    pub fn pool(&self, peak: impl Into<Value>, widened: u32) -> Vec<Value> {
-        let peak = peak.into();
-        let ceiling = Value::at_most(self.ceiling.max(2) as u64).max(peak.halved()).exp();
-        let count = (self.window.max(1) + widened as usize).min(ceiling as usize);
-        (ceiling + 1 - count as u32..=ceiling).map(Value::pow2).collect()
+    pub fn pool(&self, peak: impl Into<Value>, level: u32) -> Vec<Value> {
+        let ceiling = self.top(peak.into().exp());
+        let count = self.width(level).clamp(1, ceiling);
+        (ceiling + 1 - count..=ceiling).map(Value::pow2).collect()
     }
 }
 
@@ -91,12 +129,11 @@ pub struct Game {
     /// Groups in play, the first this many. A new one counts from its first
     /// launch, so it reaches the field through the launcher.
     pub groups: u8,
-    /// Values the pool has gained from difficulty.
-    pub widened: u32,
     /// log₂ of the highest peak so far.
     pub record: u32,
-    /// Doublings of the record since difficulty last rose.
-    pub raises: u32,
+    /// Difficulty: the record's doublings that count (a nova's seed merging
+    /// down doesn't), from the opening's 8. The pool and the groups read it.
+    pub level: u32,
     /// Whether a nova may fire: one per launch, so a seed that merges down
     /// can't set off the next.
     pub charged: bool,
@@ -134,9 +171,8 @@ impl Game {
             queue: Vec::new(),
             script,
             groups: 1,
-            widened: 0,
             record: 3,
-            raises: 0,
+            level: 3,
             charged: true,
             score: BigUint::ZERO,
             combo: 1,
@@ -156,9 +192,9 @@ impl Game {
         if self.over {
             return String::new();
         }
-        let mut s = format!("blob2 {} {} {}", self.score, self.combo, self.rng.state());
+        let mut s = format!("blob3 {} {} {}", self.score, self.combo, self.rng.state());
         let charged = self.charged as u8;
-        write!(s, " {} {} {} {} {charged}", self.groups, self.widened, self.record, self.raises).unwrap();
+        write!(s, " {} {} {} {charged}", self.groups, self.record, self.level).unwrap();
         self.field.save(&mut s);
         write!(s, " {}", self.windows.len()).unwrap();
         for w in &self.windows {
@@ -182,11 +218,20 @@ impl Game {
     /// A game from [`Game::to_save`], or `None` if the text isn't one.
     pub fn from_save(rules: Rules, text: &str) -> Option<Self> {
         let t = &mut text.split_ascii_whitespace();
-        if t.next()? != "blob2" {
-            return None;
-        }
+        // blob2 kept the old random levers' state; its record stands in for
+        // the level.
+        let old = match t.next()? {
+            "blob3" => false,
+            "blob2" => true,
+            _ => return None,
+        };
         let (score, combo, rng) = (take(t)?, take(t)?, Rng::new(take(t)?));
-        let (groups, widened, record, raises) = (take(t)?, take(t)?, take(t)?, take(t)?);
+        let (groups, record, level) = if old {
+            let (groups, _widened, record, _raises): (u8, u32, u32, u32) = (take(t)?, take(t)?, take(t)?, take(t)?);
+            (groups, record, record)
+        } else {
+            (take(t)?, take(t)?, take(t)?)
+        };
         let charged = take::<u8>(t)? != 0;
         let field = Field::load(t)?;
         let mut windows = Vec::new();
@@ -215,9 +260,8 @@ impl Game {
             queue,
             script,
             groups,
-            widened,
             record,
-            raises,
+            level,
             charged,
             score,
             combo,
@@ -246,7 +290,7 @@ impl Game {
     /// The pool's window, and with Exclude off, any lower values still on the
     /// field.
     pub fn pool(&self) -> Vec<Value> {
-        let mut pool = self.rules.pool(self.peak(), self.widened);
+        let mut pool = self.rules.pool(self.peak(), self.level);
         if !self.rules.exclude {
             let floor = pool[0];
             let mut low: Vec<Value> = self.field.blobs.iter().map(|b| b.value).filter(|&v| v < floor).collect();
@@ -367,37 +411,24 @@ impl Game {
         }
     }
 
-    /// Difficulty: each `interval` doublings of the record peak, one lever,
-    /// chosen at random by weight from those with room left.
+    /// Difficulty: each earned doubling of the record peak raises the level,
+    /// which sets the pool's width; the groups it calls for arrive through
+    /// the launcher.
     fn difficulty(&mut self) {
-        let level = self.peak().exp();
-        // A nova's seed merging down earned nothing.
-        if !self.charged {
-            self.record = self.record.max(level);
-        }
-        while self.record < level {
-            self.record += 1;
-            self.raises += 1;
-            if self.raises >= self.rules.interval.max(1) {
-                self.raises = 0;
-                self.rise();
+        let peak = self.peak().exp();
+        if peak > self.record {
+            // A nova's seed merging down earned nothing.
+            if self.charged {
+                self.level += peak - self.record;
             }
+            self.record = peak;
         }
-    }
-
-    fn rise(&mut self) {
-        let (r, peak) = (&self.rules, self.peak());
+        let r = &self.rules;
         let groups = self.script.iter().map(|e| e.0).chain(self.queue.iter().map(|e| e.0));
-        let next = groups.map(|g| g + 1).fold(self.groups, u8::max);
-        let group = if next < r.max_groups { r.group_lever } else { 0.0 };
-        let wider = r.pool(peak, self.widened + 1).len() > r.pool(peak, self.widened).len();
-        let pool = if wider { r.pool_lever } else { 0.0 };
-        if group + pool <= 0.0 {
-            return;
-        }
-        match self.rng.weighted(&[group, pool]) {
-            0 => self.script.push((next, 0)),
-            _ => self.widened += 1,
+        let mut next = groups.map(|g| g + 1).fold(self.groups, u8::max);
+        while next < r.groups(self.level) {
+            self.script.push((next, 0));
+            next += 1;
         }
     }
 
