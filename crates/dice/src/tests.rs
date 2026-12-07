@@ -395,7 +395,7 @@ fn spawn_distribution_one_pair_overrides_no_repeat() {
 fn supply_restocks_the_placed_slot_and_keeps_the_others() {
     for len in [1, 3, 5] {
         let rules = Rules { slots: len, ..Rules::default() };
-        let mut g = Game::with_board(rules, 3, Board::new(5));
+        let mut g = Game::with_board(rules, 3, Board::new(5, 5));
         assert_eq!(g.slots().len(), len);
         let slot = len / 2;
         let mut rotated = 0;
@@ -443,7 +443,7 @@ const HOLES: [&str; 4] = ["1 2 3 4", "5 . 7 .", "2 3 4 5", ". 7 . 1"];
 
 #[test]
 fn no_dead_clusters_in_a_new_game() {
-    let rules = Rules { size: 4, slots: 4, size_weights: [0.0, 1.0, 1.0], ..Rules::default() };
+    let rules = Rules { width: 4, height: 4, slots: 4, size_weights: [0.0, 1.0, 1.0], ..Rules::default() };
     let g = Game::with_board(rules, 11, Board::parse(&HOLES));
     for c in g.slots() {
         assert!(fits_anywhere(g.board(), c), "{c:?}");
@@ -453,7 +453,7 @@ fn no_dead_clusters_in_a_new_game() {
 
 #[test]
 fn no_dead_clusters_after_a_turn() {
-    let rules = Rules { size: 4, ..Rules::default() };
+    let rules = Rules { width: 4, height: 4, ..Rules::default() };
     let mut g = Game::with_board(rules, 11, Board::parse(&HOLES));
     g.set_slots(vec![single(6), cluster(&[(0, 0, 1), (1, 0, 2)])]);
     let turn = g.place(0, 0, Pos::new(1, 1)).unwrap();
@@ -467,7 +467,7 @@ fn no_dead_clusters_after_a_turn() {
 #[test]
 fn ending_when_full_after_settling() {
     let rows = ["1 2 3 4", "5 6 7 8", "2 3 4 5", "6 7 8 ."];
-    let mut g = Game::with_board(Rules { size: 4, ..Rules::default() }, 1, Board::parse(&rows));
+    let mut g = Game::with_board(Rules { width: 4, height: 4, ..Rules::default() }, 1, Board::parse(&rows));
     g.set_slots(vec![single(1), single(2)]);
     let turn = g.place(0, 0, Pos::new(3, 3)).unwrap();
     assert_eq!(turn.steps.last(), Some(&Step::End));
@@ -478,7 +478,7 @@ fn ending_when_full_after_settling() {
 #[test]
 fn ending_not_while_a_merge_frees_cells() {
     let rows = ["1 2 3 4", "5 6 7 8", "2 3 4 5", "6 7 5 ."];
-    let mut g = Game::with_board(Rules { size: 4, ..Rules::default() }, 1, Board::parse(&rows));
+    let mut g = Game::with_board(Rules { width: 4, height: 4, ..Rules::default() }, 1, Board::parse(&rows));
     g.set_slots(vec![single(5), single(2)]);
     let turn = g.place(0, 0, Pos::new(3, 3)).unwrap();
     assert_eq!(merges(&turn).len(), 1);
@@ -510,7 +510,8 @@ fn same_seed_same_game() {
 #[test]
 fn invariants_hold_through_random_games() {
     for (seed, gravity) in (0..40).zip([None, Some(Dir::Down), Some(Dir::Left), Some(Dir::Up)].into_iter().cycle()) {
-        let rules = Rules { gravity, size: 4 + seed as usize % 3, ..Rules::default() };
+        let (width, height) = (3 + seed as usize % 4, 4 + seed as usize % 3);
+        let rules = Rules { gravity, width, height, ..Rules::default() };
         let mut g = Game::new(rules.clone(), seed);
         let mut rng = Rng::new(seed ^ 0xabc);
         for _ in 0..400 {
@@ -560,8 +561,7 @@ fn a_saved_game_resumes_exactly() {
 
 #[test]
 fn a_save_that_does_not_fit_starts_fresh() {
-    let save = Game::with_board(Rules::default(), 11, Board::new(5)).to_save();
-    assert!(Game::from_save(Rules { size: 6, ..Rules::default() }, &save).is_none());
+    let save = Game::with_board(Rules::default(), 11, Board::new(5, 5)).to_save();
     assert!(Game::from_save(Rules { slots: 3, ..Rules::default() }, &save).is_none());
     assert!(Game::from_save(Rules::default(), "").is_none());
     assert!(Game::from_save(Rules::default(), &save[..save.len() / 2]).is_none());
@@ -633,4 +633,95 @@ fn spawn_distribution_mature_share_is_about_one_in_five() {
     let lifted = (0..n).filter(|_| cluster::spawn(&rules, &mut rng, 4).cells.iter().any(|d| d.1 >= 5)).count();
     let share = lifted as f64 / n as f64;
     assert!((share - 0.2).abs() < 0.02, "{share}");
+}
+
+// Modes
+
+#[test]
+fn mode_packed_is_the_shipped_game() {
+    assert_eq!(Rules::packed(), Rules::default());
+    let r = Rules::packed();
+    assert_eq!((r.width, r.height, r.gravity, r.largest), (5, 5, None, 3));
+}
+
+#[test]
+fn mode_stacked_is_smaller_falls_up_and_has_no_3s() {
+    let r = Rules::stacked();
+    assert!(r.width * r.height < Rules::packed().width * Rules::packed().height);
+    assert_eq!(r.gravity, Some(Dir::Up));
+    let all = spawns(&r, 4000);
+    assert!(all.iter().all(|c| c.len() <= 2));
+    assert!(all.iter().any(|c| c.len() == 2) && all.iter().any(|c| c.len() == 1));
+}
+
+#[test]
+fn mode_names_round_trip() {
+    for m in Mode::ALL {
+        assert_eq!(Mode::from_name(m.name()), Some(m));
+    }
+    assert_eq!(Mode::from_name("tall"), None);
+}
+
+#[test]
+fn spawn_distribution_largest_drops_bigger_sizes() {
+    for largest in 1..=3 {
+        let all = spawns(&Rules { largest, ..Rules::default() }, 3000);
+        assert!(all.iter().all(|c| c.len() <= largest), "largest {largest}");
+        assert!(all.iter().any(|c| c.len() == largest));
+    }
+    // Weights that leave nothing still deal single dice.
+    let all = spawns(&Rules { largest: 2, size_weights: [0.0, 0.0, 1.0], ..Rules::default() }, 200);
+    assert!(all.iter().all(|c| c.len() == 1));
+}
+
+#[test]
+fn board_wide_and_tall_shapes() {
+    let mut b = Board::parse(&["1 . . . 2", ". 3 . . ."]);
+    assert_eq!((b.width(), b.height()), (5, 2));
+    assert!(b.contains(Pos::new(4, 1)) && !b.contains(Pos::new(1, 2)) && !b.contains(Pos::new(5, 0)));
+    assert_eq!(b.positions().count(), 10);
+    b.fall(Dir::Right);
+    assert_eq!(b, Board::parse(&[". . . 1 2", ". . . . 3"]));
+    b.fall(Dir::Down);
+    assert_eq!(b, Board::parse(&[". . . . 2", ". . . 1 3"]));
+    let mut tall = Board::parse(&["1", ".", "2"]);
+    tall.fall(Dir::Up);
+    assert_eq!(tall, Board::parse(&["1", "2", "."]));
+}
+
+#[test]
+fn legality_respects_both_sides_of_an_uneven_board() {
+    let rules = Rules { width: 6, height: 3, ..Rules::default() };
+    let mut g = Game::with_board(rules, 1, Board::new(6, 3));
+    g.set_slots(vec![cluster(&[(0, 0, 1), (0, 1, 2), (0, 2, 3)]), single(1)]);
+    assert!(g.can_place(0, 0, Pos::new(5, 0)));
+    assert!(!g.can_place(0, 0, Pos::new(0, 1)), "an upright I is taller than room left");
+    // Lying down, the anchor is its right end.
+    g.rotate(0);
+    assert!(g.can_place(0, 0, Pos::new(5, 2)));
+    assert!(!g.can_place(0, 0, Pos::new(1, 2)));
+}
+
+#[test]
+fn a_saved_game_resumes_in_its_mode() {
+    let mut game = Game::new(Rules::stacked(), 4);
+    for _ in 0..5 {
+        let at = first_fit(&mut game);
+        game.place(0, 0, at).unwrap();
+    }
+    // Whatever the rules now say, the board's shape, gravity and largest come back.
+    let back = Game::from_save(Rules::packed(), &game.to_save()).expect("a save");
+    assert_eq!(back.rules, game.rules);
+    assert_eq!(back.to_save(), game.to_save());
+    let custom = Rules { width: 7, height: 3, gravity: Some(Dir::Left), largest: 1, ..Rules::default() };
+    let g = Game::new(custom.clone(), 2);
+    assert_eq!(Game::from_save(Rules::default(), &g.to_save()).unwrap().rules, custom);
+}
+
+#[test]
+fn a_save_from_before_modes_still_resumes() {
+    let old = "dice1 5 30 4 99 2 1 1 1 2 2 1 2 3 2 1 0 0 2 1 2 0 0 1 1 0 3";
+    let g = Game::from_save(Rules::default(), old).expect("an old save");
+    assert_eq!((g.rules.width, g.rules.height), (5, 5));
+    assert_eq!(g.board().dice().count(), 2);
 }

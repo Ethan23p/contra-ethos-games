@@ -13,8 +13,37 @@ mod game;
 mod rng;
 
 pub use board::{Board, Die, Dir, Move, Pos};
-pub use cluster::{Cluster, value_weights};
+pub use cluster::{Cluster, size_weights, value_weights};
 pub use game::{Game, Merge, PlaceError, Step, Turn};
+
+/// A way to play: a preset of the board's shape, gravity and the largest
+/// cluster Spawn draws. Every other rule is shared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Mode {
+    /// The standard game: 5 × 5, no gravity, clusters of 1 to 3.
+    Packed,
+    /// 4 × 4, gravity up, clusters of 1 or 2.
+    Stacked,
+    /// Board width and height, gravity and the largest cluster, each set on its own.
+    Custom,
+}
+
+impl Mode {
+    pub const ALL: [Mode; 3] = [Mode::Packed, Mode::Stacked, Mode::Custom];
+
+    /// A short lowercase name, for saves and keys.
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Packed => "packed",
+            Mode::Stacked => "stacked",
+            Mode::Custom => "custom",
+        }
+    }
+
+    pub fn from_name(name: &str) -> Option<Mode> {
+        Mode::ALL.into_iter().find(|m| m.name() == name.trim())
+    }
+}
 
 /// Which die of a neighborhood the merged die lands on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,8 +57,10 @@ pub enum Survivor {
 /// Every policy constant. `Default` is the shipped set.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Rules {
-    /// Board: N, the side of the N × N grid (4, 5 or 6).
-    pub size: usize,
+    /// Board: W, the number of columns.
+    pub width: usize,
+    /// Board: H, the number of rows.
+    pub height: usize,
     /// Mass law: b in mass(v) = b^(v−1).
     pub base: f64,
     /// Threshold: m, the fewest dice a neighborhood merges with.
@@ -40,6 +71,9 @@ pub struct Rules {
     pub gravity: Option<Dir>,
     /// Spawn distribution: weights of cluster sizes 1, 2 and 3.
     pub size_weights: [f64; 3],
+    /// Spawn distribution: the largest cluster drawn (1 to 3). Larger sizes'
+    /// weights are dropped.
+    pub largest: usize,
     /// Spawn distribution: T in P(v) ∝ exp(−mass(v) / T).
     pub temperature: f64,
     /// Spawn distribution: the highest value spawned.
@@ -62,12 +96,14 @@ pub struct Rules {
 impl Default for Rules {
     fn default() -> Self {
         Self {
-            size: 5,
+            width: 5,
+            height: 5,
             base: 2.0,
             threshold: 3,
             score_per_mass: 10.0,
             gravity: None,
             size_weights: [40.0, 35.0, 25.0],
+            largest: 3,
             temperature: 2.0,
             max_value: 8,
             mature: 0.2,
@@ -80,6 +116,22 @@ impl Default for Rules {
 }
 
 impl Rules {
+    /// Packed, the standard game: the shipped rules.
+    pub fn packed() -> Self {
+        Self::default()
+    }
+
+    /// Stacked: a smaller board, gravity up, and no 3-dice clusters.
+    pub fn stacked() -> Self {
+        Self { width: 4, height: 4, gravity: Some(Dir::Up), largest: 2, ..Self::default() }
+    }
+
+    /// Whether `other` needs a new game to take effect: the board's shape or the
+    /// number of slots differ.
+    pub fn restarts(&self, other: &Rules) -> bool {
+        (self.width, self.height, self.slots) != (other.width, other.height, other.slots)
+    }
+
     /// Mass law: mass(v) = b^(v−1). Scoring, spawn rarity and animation weight
     /// all read from this one function.
     pub fn mass(&self, value: u32) -> f64 {

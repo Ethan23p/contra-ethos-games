@@ -9,21 +9,51 @@
 
 mod config;
 mod look;
+mod menu;
 mod player;
 
 use std::collections::HashMap;
 use std::f32::consts::{FRAC_PI_2, TAU};
 
-use dice::{Cluster, Game, Pos, Step};
+use dice::{Cluster, Game, Mode, Pos, Rules, Step};
 use engine::glam::Vec2;
-use engine::{Anchor, App, Frame, Input, Menu, Reply, Screen, Shapes, Tuner, View};
+use engine::{App, Frame, Input, Screen, Shapes, Tuner, View};
 
-use config::Config;
+use config::{Config, Custom};
 use look::*;
+use menu::{Action, Card, Info, ModeMenu};
 use player::{Fx, Player};
 
-const BEST_KEY: &str = "dice-best";
-const SAVE_KEY: &str = "dice-game";
+const MODE_KEY: &str = "dice-mode";
+
+/// Each mode keeps its own game and best score; Packed's keys predate modes.
+fn key(base: &str, mode: Mode) -> String {
+    match mode {
+        Mode::Packed => base.into(),
+        m => format!("{base}-{}", m.name()),
+    }
+}
+
+fn save_key(mode: Mode) -> String {
+    key("dice-game", mode)
+}
+
+fn best_key(mode: Mode) -> String {
+    key("dice-best", mode)
+}
+
+fn load(key: &str) -> Option<String> {
+    engine::tune::storage::load(key)
+}
+
+fn load_best(mode: Mode) -> f64 {
+    load(&best_key(mode)).and_then(|s| s.trim().parse().ok()).unwrap_or(0.0)
+}
+
+/// A game is worth picking back up once it's past the opening move.
+fn unfinished(game: &Game) -> bool {
+    !game.is_over() && game.score() > 0.0
+}
 
 enum Hand {
     Idle,
@@ -66,43 +96,98 @@ struct DiceApp {
     /// Whether the game and best score are saved; off for headless snapshots.
     persist: bool,
     time: f32,
-    menu: Menu,
+    menu: ModeMenu,
+    /// What the menu shows, refreshed whenever it opens or a game changes.
+    info: Info,
+    /// The mode in play.
+    mode: Mode,
+    /// The panel when last looked at, so its changes reach the game and an
+    /// unchanged panel leaves a resumed game be.
+    synced: Config,
 }
 
 impl DiceApp {
-    fn new(tuner: Tuner<Config>, seed: u64) -> Self {
-        let game = Game::new(tuner.current.rules(), seed);
-        let best = engine::tune::storage::load(BEST_KEY).and_then(|s| s.trim().parse().ok()).unwrap_or(0.0);
+    fn new(tuner: Tuner<Config>, menu: ModeMenu, seed: u64) -> Self {
+        let mode = Mode::Packed;
+        let game = Game::new(tuner.current.rules(mode, &menu.custom), seed);
         let n = game.slots().len();
         let mut app = Self {
             player: Player::new(game.board().clone()),
             game,
+            synced: tuner.current.clone(),
             tuner,
             view: View::PIXELS,
             staging: Staging { centers: Vec::new(), half: Vec2::ZERO, pitch: 0.0 },
             hand: Hand::Idle,
             turns: (0..n).map(|_| Turn { from: 0.0, start: 0.0, secs: 0.0 }).collect(),
             entered: vec![0.0; n],
-            best,
-            persist: true,
+            best: 0.0,
+            persist: false,
             time: 0.0,
-            menu: Menu::new(Anchor::TOP_RIGHT, Vec2::new(-2.0, 1.75)),
+            menu,
+            info: Info { cards: Default::default(), live: mode },
+            mode,
         };
         // A stand-in until the first frame lays out the real screen.
         app.hud(Screen::new(Vec2::new(375.0, 812.0), 1.0));
+        app.refresh_info();
         app
     }
 
-    /// Picks up the saved game, if there's one.
+    /// Saves from here on, picks up the saved game in the last mode played, and
+    /// opens on the menu unless that game is under way.
     fn resume(mut self) -> Self {
-        let rules = self.tuner.current.rules();
-        let saved = engine::tune::storage::load(SAVE_KEY).and_then(|text| Game::from_save(rules, &text));
-        if let Some(game) = saved {
-            self.game = game;
-            self.player = Player::new(self.game.board().clone());
-            self.fit_slots();
+        self.persist = true;
+        self.mode = load(MODE_KEY).and_then(|s| Mode::from_name(&s)).unwrap_or(Mode::Packed);
+        self.best = load_best(self.mode);
+        match self.saved(self.mode) {
+            Some(game) => self.set_game(game),
+            None => self.set_game(Game::new(self.rules(self.mode), fresh_seed())),
         }
+        if !unfinished(&self.game) {
+            self.menu.show();
+        }
+        self.refresh_info();
         self
+    }
+
+    fn rules(&self, mode: Mode) -> Rules {
+        self.tuner.current.rules(mode, &self.menu.custom)
+    }
+
+    /// A mode's saved game, if there's one to resume.
+    fn saved(&self, mode: Mode) -> Option<Game> {
+        if !self.persist {
+            return None;
+        }
+        load(&save_key(mode)).and_then(|text| Game::from_save(self.rules(mode), &text))
+    }
+
+    fn set_game(&mut self, game: Game) {
+        self.game = game;
+        self.player = Player::new(self.game.board().clone());
+        self.hand = Hand::Idle;
+        let n = self.game.slots().len();
+        self.turns = (0..n).map(|_| Turn { from: 0.0, start: 0.0, secs: 0.0 }).collect();
+        self.entered = vec![self.time; n];
+    }
+
+    /// What each mode's card shows.
+    fn refresh_info(&mut self) {
+        let cards = Mode::ALL.map(|mode| {
+            let resume = if mode == self.mode { Some(self.game.clone()) } else { self.saved(mode) }
+                .filter(unfinished)
+                .map(|g| g.score());
+            let best = if mode == self.mode {
+                self.best
+            } else if self.persist {
+                load_best(mode)
+            } else {
+                0.0
+            };
+            Card { rules: Custom::describe(&self.rules(mode)), best, resume }
+        });
+        self.info = Info { cards, live: self.mode };
     }
 
     /// Gives each slot its animation state: the opening has fewer of them.
@@ -114,30 +199,45 @@ impl DiceApp {
 
     fn save(&self) {
         if self.persist {
-            engine::tune::storage::save(SAVE_KEY, &self.game.to_save());
+            engine::tune::storage::save(&save_key(self.mode), &self.game.to_save());
         }
     }
 
     /// Lays out the screen, keeping the view and the slots for input.
     fn hud(&mut self, screen: Screen) -> Hud {
-        let hud = Hud::new(screen, self.game.slots().len(), self.layout().pitch, &self.tuner.current);
+        let hud = Hud::new(screen, self.game.slots().len(), &self.layout(), &self.tuner.current);
         self.view = hud.view;
         self.staging = hud.staging.clone();
         hud
     }
 
+    /// Plays `mode` (remembered on this device): its unfinished game if
+    /// `resume` and it has one, else a new game.
+    fn play(&mut self, mode: Mode, resume: bool) {
+        if mode == self.mode && resume && unfinished(&self.game) {
+            return;
+        }
+        self.save();
+        self.mode = mode;
+        if self.persist {
+            engine::tune::storage::save(MODE_KEY, mode.name());
+            self.best = load_best(mode);
+        }
+        match self.saved(mode).filter(|g| resume && unfinished(g)) {
+            Some(game) => self.set_game(game),
+            None => self.new_game(),
+        }
+        self.refresh_info();
+    }
+
     fn new_game(&mut self) {
-        self.game = Game::new(self.tuner.current.rules(), fresh_seed());
-        self.player = Player::new(self.game.board().clone());
-        self.hand = Hand::Idle;
-        let n = self.game.slots().len();
-        self.turns = (0..n).map(|_| Turn { from: 0.0, start: 0.0, secs: 0.0 }).collect();
-        self.entered = vec![self.time; n];
+        self.synced = self.tuner.current.clone();
+        self.set_game(Game::new(self.rules(self.mode), fresh_seed()));
         self.save();
     }
 
     fn layout(&self) -> Layout {
-        Layout::new(self.game.rules.size)
+        Layout::new(self.game.rules.width, self.game.rules.height)
     }
 
     fn rotate(&mut self, slot: usize) {
@@ -201,7 +301,7 @@ impl DiceApp {
             if self.game.score() > self.best {
                 self.best = self.game.score();
                 if self.persist {
-                    engine::tune::storage::save(BEST_KEY, &self.best.to_string());
+                    engine::tune::storage::save(&best_key(self.mode), &self.best.to_string());
                 }
             }
         } else {
@@ -221,15 +321,24 @@ impl DiceApp {
         grabbed - (cell(cluster.cells[grab].0) - mid(cluster)) * pitch
     }
 
-    /// Keeps the game's rules in step with the panel. Board size and the
-    /// number of slots start a new game; the rest apply mid-game.
+    /// Keeps the game's rules in step with the panel. A new board size or
+    /// number of slots starts a new game; the rest apply mid-game, keeping
+    /// the game's own board, gravity and largest cluster.
     fn sync_rules(&mut self) {
-        let rules = self.tuner.current.rules();
-        if rules.size != self.game.rules.size || rules.slots != self.game.rules.slots {
-            self.new_game();
-        } else if rules != self.game.rules {
-            self.game.rules = rules;
+        if self.tuner.current == self.synced {
+            return;
         }
+        let custom = &self.menu.custom;
+        let old = self.synced.rules(self.mode, custom);
+        let new = self.tuner.current.rules(self.mode, custom);
+        self.synced = self.tuner.current.clone();
+        if new.restarts(&old) {
+            self.new_game();
+        } else {
+            let g = &self.game.rules;
+            self.game.rules = Rules { width: g.width, height: g.height, gravity: g.gravity, largest: g.largest, ..new };
+        }
+        self.refresh_info();
     }
 
     fn draw_cluster(&self, s: &mut Shapes, cluster: &Cluster, center: Vec2, pitch: f32, angle: f32, alpha: f32) {
@@ -255,17 +364,25 @@ fn mid(cluster: &Cluster) -> Vec2 {
 
 impl App for DiceApp {
     fn input(&mut self, input: Input, frame: &Frame) {
-        match self.menu.input(input, frame.screen()) {
-            Reply::Pass => {}
-            Reply::Taken => {
+        let was_open = self.menu.open;
+        match self.menu.input(input, frame.screen(), &self.info) {
+            Action::Pass => {}
+            Action::Taken => {
                 // A cluster held while another finger opened the menu goes home.
                 if self.menu.open && matches!(self.hand, Hand::Dragging { .. }) {
                     self.hand = Hand::Idle;
                 }
+                if self.menu.open && !was_open {
+                    self.refresh_info();
+                }
                 return;
             }
-            Reply::NewGame => {
-                self.new_game();
+            Action::Play { mode, resume } => {
+                self.play(mode, resume);
+                return;
+            }
+            Action::Custom => {
+                self.refresh_info();
                 return;
             }
         }
@@ -316,6 +433,7 @@ impl App for DiceApp {
     }
 
     fn update(&mut self, dt: f32) {
+        self.menu.update(dt);
         if self.menu.open {
             return;
         }
@@ -344,7 +462,7 @@ impl App for DiceApp {
         let layout = self.layout();
         let die = layout.die(&c);
 
-        hud.score(s, self.game.score(), self.best);
+        hud.score(s, self.game.score(), self.best, &menu::title(self.mode).to_uppercase());
 
         layout.draw(s);
 
@@ -480,7 +598,7 @@ impl App for DiceApp {
         if self.game.is_over() && !self.player.busy() {
             hud.game_over(s, self.game.score());
         }
-        self.menu.draw(s, f.screen());
+        self.menu.draw(s, f.screen(), &self.info);
     }
 
     fn config(&mut self) -> Option<&mut dyn engine::tune::Config> {
@@ -509,7 +627,7 @@ impl App for DiceApp {
 fn scripted() -> DiceApp {
     // A two-generation cascade: the new 1 joins three 1s, and their 2 joins two 2s.
     let rows = ["1 2 3 4 5", "6 7 8 9 10", "2 2 . 4 .", ". 1 1 1 .", ". . . 3 3"];
-    let mut app = DiceApp::new(Tuner::unsaved(), 1);
+    let mut app = DiceApp::new(Tuner::unsaved(), ModeMenu::unsaved(), 1);
     (app.persist, app.best) = (false, 0.0);
     app.game = Game::with_board(app.game.rules.clone(), 1, dice::Board::parse(&rows));
     app.player = Player::new(app.game.board().clone());
@@ -518,6 +636,34 @@ fn scripted() -> DiceApp {
     app.game.set_slots(slots);
     // Settled in, past their entrance pop.
     app.entered.fill(-10.0);
+    app
+}
+
+/// A game in `mode`, a few random legal moves in, settled.
+#[cfg(not(target_arch = "wasm32"))]
+fn played(mode: Mode, custom: Custom, moves: usize) -> DiceApp {
+    let mut menu = ModeMenu::unsaved();
+    menu.custom = custom;
+    let mut app = DiceApp::new(Tuner::unsaved(), menu, 3);
+    app.mode = mode;
+    app.set_game(Game::new(app.rules(mode), 5));
+    let mut pick = 7usize;
+    for _ in 0..moves {
+        let fits: Vec<(usize, Pos)> = (0..app.game.slots().len())
+            .flat_map(|slot| app.game.board().positions().map(move |p| (slot, p)))
+            .filter(|&(slot, p)| app.game.can_place(slot, 0, p))
+            .collect();
+        if fits.is_empty() || app.game.is_over() {
+            break;
+        }
+        pick = pick.wrapping_mul(2654435761).wrapping_add(12345) % 1_000_003;
+        let (slot, p) = fits[pick % fits.len()];
+        app.game.place(slot, 0, p).unwrap();
+    }
+    app.player = Player::new(app.game.board().clone());
+    app.fit_slots();
+    app.entered.fill(-10.0);
+    app.refresh_info();
     app
 }
 
@@ -537,6 +683,31 @@ fn main() {
             println!("wrote {}", path(i));
             return;
         }
+        // The menu, folded and with Custom open, then a game in each mode.
+        if let Some(i) = args.iter().position(|a| a == "--snapshot-modes") {
+            let dir = args.get(i + 1).map_or("modes", String::as_str);
+            std::fs::create_dir_all(dir).unwrap();
+            let tall = Custom { width: 4, height: 7, gravity: Some(dice::Dir::Left), largest: 2, threshold: 3 };
+            let mut shots = vec![];
+            for (name, open) in [("menu", false), ("menu-custom", true)] {
+                let mut app = played(Mode::Stacked, Custom::default(), 9);
+                app.info.cards[0] = Card { resume: Some(1480.0), best: 3120.0, ..app.info.cards[0].clone() };
+                app.menu.show();
+                if open {
+                    app.menu.unfold_custom(Screen::new(Vec2::new(375.0, 812.0), 1.0), &app.info.clone());
+                }
+                shots.push((name, app));
+            }
+            shots.push(("packed", played(Mode::Packed, Custom::default(), 14)));
+            shots.push(("stacked", played(Mode::Stacked, Custom::default(), 9)));
+            shots.push(("custom-4x7-left", played(Mode::Custom, tall, 12)));
+            for (name, mut app) in shots {
+                let file = format!("{dir}/{name}.png");
+                engine::headless::snapshot_strip(&mut app, 375, 812, &[0.5], file.as_ref());
+                println!("wrote {file}");
+            }
+            return;
+        }
         if let Some(i) = args.iter().position(|a| a == "--snapshot-drag") {
             let mut app = scripted();
             let layout = app.layout();
@@ -547,5 +718,5 @@ fn main() {
             return;
         }
     }
-    engine::run(DiceApp::new(Tuner::new(), fresh_seed()).resume());
+    engine::run(DiceApp::new(Tuner::new(), ModeMenu::new(), fresh_seed()).resume());
 }
