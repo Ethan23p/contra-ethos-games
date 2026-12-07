@@ -523,17 +523,51 @@ fn pool_window_slides_up_with_the_ceiling_at_half_the_peak() {
     assert_eq!(r.pool(256, 0), vec![32, 64, 128]);
 }
 
+/// Values 2^lo to 2^hi.
+fn span(lo: u32, hi: u32) -> Vec<Value> {
+    (lo..=hi).map(Value::pow2).collect()
+}
+
 #[test]
-fn pool_window_widening_adds_values_below() {
+fn pool_growth_holds_every_value_from_2_until_the_grace() {
     let r = Rules::default();
-    assert_eq!(r.pool(64, 1), vec![4, 8, 16, 32]);
-    assert_eq!(r.pool(512, 2), vec![16, 32, 64, 128, 256]);
+    assert_eq!(r.pool(64, 6), span(1, 5));
+    assert_eq!(r.pool(2048, 11), span(1, 10));
+    assert_eq!(r.pool(4096, 12), span(1, 11), "2 to 2048, 11 values");
+}
+
+#[test]
+fn pool_grace_raises_the_floor_with_the_ceiling() {
+    let r = Rules::default();
+    assert_eq!(r.pool(8192, 13), span(2, 12), "2 goes from 4k to 8k");
+    assert_eq!(r.pool(16384, 14), span(3, 13), "and 4 from 8k to 16k");
+    assert!((12..19).all(|level| r.width(level) == 11));
+}
+
+#[test]
+fn pool_slip_grows_by_the_new_value_every_4th_doubling_from_512k() {
+    let r = Rules::default();
+    let widths: Vec<u32> = (18..=24).map(|level| r.width(level)).collect();
+    assert_eq!(widths, vec![11, 12, 12, 12, 12, 13, 13]);
+    assert_eq!(r.pool(Value::pow2(19), 19), span(7, 18), "the floor holds as the pool grows");
+}
+
+#[test]
+fn pool_eras_repeat_grace_then_slip_after_each_new_group() {
+    let r = Rules::default();
+    assert_eq!((r.groups(23), r.groups(24)), (2, 3), "a new group at 16M");
+    assert!((24..31).all(|level| r.width(level) == 13), "grace again");
+    assert_eq!((r.width(31), r.width(35)), (14, 15));
+    assert_eq!((r.groups(36), r.groups(48), r.groups(60)), (4, 5, 6));
+    assert_eq!(r.groups(200), GROUPS, "groups stop at their cap");
+    assert_eq!(r.width(60 + 12), r.width(60) + 2, "and the pool keeps slipping");
+    assert_eq!(Rules { max_groups: 4, ..r }.groups(200), 4);
 }
 
 #[test]
 fn pool_window_never_goes_below_2() {
-    let r = Rules { ceiling: 4, window: 5, ..Rules::default() };
-    assert_eq!(r.pool(4, 0), vec![2, 4]);
+    let r = Rules { ceiling: 4, ..Rules::default() };
+    assert_eq!(r.pool(4, 6), vec![2, 4]);
     assert_eq!(Rules { ceiling: 1, ..r }.pool(1, 0), vec![2]);
 }
 
@@ -791,80 +825,51 @@ fn opening_stays_with_one_group_when_that_is_the_cap() {
 }
 
 #[test]
-fn difficulty_rises_every_interval_doublings_of_the_record() {
+fn difficulty_each_doubling_of_the_record_raises_the_level() {
     let p = calm();
     let mut g = game(&p, &bystanders());
-    (g.record, g.raises) = (3, 0);
-    (g.rules.group_lever, g.rules.pool_lever) = (0.0, 1.0);
+    (g.record, g.level) = (3, 3);
     g.field.add(0, 16, Vec2::new(0.0, 200.0));
     g.step(&p, DT);
-    assert_eq!((g.record, g.raises, g.widened), (4, 1, 0));
-    g.field.add(0, 32, Vec2::new(0.0, 300.0));
+    assert_eq!((g.record, g.level), (4, 4));
+    g.field.add(0, 128, Vec2::new(0.0, 300.0));
     g.step(&p, DT);
-    assert_eq!((g.record, g.raises, g.widened), (5, 0, 1));
+    assert_eq!((g.record, g.level), (7, 7), "a big jump counts every doubling");
 }
 
 #[test]
 fn difficulty_ignores_a_nova_seed_merging_down() {
     let p = calm();
     let mut g = game(&p, &bystanders());
-    (g.record, g.raises, g.charged) = (3, 0, false);
+    (g.record, g.level, g.charged) = (3, 3, false);
     g.field.add(0, 64, Vec2::new(0.0, 200.0));
     g.step(&p, DT);
-    assert_eq!((g.record, g.raises, g.widened), (6, 0, 0));
-}
-
-#[test]
-fn difficulty_a_big_jump_counts_every_doubling() {
-    let p = calm();
-    let mut g = game(&p, &bystanders());
-    (g.record, g.raises) = (3, 0);
-    (g.rules.group_lever, g.rules.pool_lever) = (0.0, 1.0);
-    g.field.add(0, 128, Vec2::new(0.0, 200.0));
-    g.step(&p, DT);
-    assert_eq!((g.record, g.raises, g.widened), (7, 0, 2));
+    assert_eq!((g.record, g.level), (6, 3));
 }
 
 #[test]
 fn difficulty_a_new_group_arrives_by_the_launcher() {
     let p = calm();
     let mut g = game(&p, &bystanders());
-    (g.record, g.raises) = (3, 1);
-    (g.rules.group_lever, g.rules.pool_lever) = (1.0, 0.0);
-    g.field.add(0, 16, Vec2::new(0.0, 200.0));
+    (g.groups, g.record, g.level) = (2, 23, 23);
+    g.field.add(0, 1 << 24, Vec2::new(0.0, 200.0));
     g.step(&p, DT);
-    assert_eq!(g.groups, 3, "not yet");
-    assert_eq!(g.script.len() + g.queue.iter().filter(|e| e.0 == 3).count(), 1);
-    while g.groups == 3 {
+    assert_eq!(g.groups, 2, "not yet");
+    assert_eq!(g.script.len() + g.queue.iter().filter(|e| e.0 == 2).count(), 1);
+    while g.groups == 2 {
         g.launch(&p, 0.0);
     }
-    assert_eq!(g.groups, 4);
+    assert_eq!(g.groups, 3);
 }
 
 #[test]
-fn difficulty_the_lever_is_chosen_at_random_by_weight() {
-    let p = calm();
-    let mut counts = [0, 0];
-    for seed in 0..400 {
-        let mut g = past_opening(&p, Rules { interval: 1, max_groups: GROUPS, ..Rules::default() }, seed);
-        g.field.add(0, 64, Vec2::ZERO);
-        g.record = 5;
-        g.step(&p, DT);
-        counts[if g.widened > 0 { 1 } else { 0 }] += 1;
-    }
-    assert!((150..250).contains(&counts[0]), "{counts:?}");
-}
-
-#[test]
-fn difficulty_a_lever_out_of_room_gives_way_to_the_other() {
+fn difficulty_reaches_the_pool_as_the_level_rises() {
     let p = calm();
     let mut g = game(&p, &bystanders());
-    g.groups = g.rules.max_groups;
-    (g.record, g.raises) = (3, 1);
-    g.rules.pool_lever = 0.001;
-    g.field.add(0, 64, Vec2::new(0.0, 200.0));
+    (g.record, g.level) = (11, 11);
+    g.field.add(0, 8192, Vec2::new(0.0, 200.0));
     g.step(&p, DT);
-    assert!(g.widened > 0 && g.script.is_empty());
+    assert_eq!(g.pool(), span(2, 12));
 }
 
 #[test]
@@ -968,6 +973,8 @@ fn a_finished_or_broken_save_starts_fresh() {
 fn merging_doubles_past_every_machine_integer() {
     let p = calm();
     let mut g = game(&p, &bystanders());
+    // No nova to seed more merges, and the difficulty held still.
+    g.charged = false;
     let huge = Value::pow2(200);
     for dx in [-40.0, 0.0, 40.0] {
         g.field.add(1, huge, Vec2::new(dx, 300.0));
@@ -982,9 +989,7 @@ fn merging_doubles_past_every_machine_integer() {
     // Three blobs lift the combo to 3: 2^201 × 3, every digit kept.
     let points = (BigUint::from(1u8) << 201u32) * 3u32;
     assert!(events.iter().any(|e| matches!(e, Event::Scored { points: p, .. } if *p == points)));
-    // The bystanders fall out of the pool, so the merged blob may nova too.
-    let novas = events.iter().filter(|e| matches!(e, Event::Nova { .. })).count() as u64;
-    assert_eq!(g.score, points + novas * g.rules.nova_bonus);
+    assert_eq!(g.score, points);
     // The pool follows the peak up.
     assert_eq!(g.pool().last(), Some(&Value::pow2(200)));
 
@@ -1003,4 +1008,17 @@ fn values_read_and_write_as_exact_numbers() {
     assert!("0".parse::<Value>().is_err());
     assert!(Value::pow2(40) > 1u32 << 31);
     assert!(Value::from(8) < 9);
+}
+
+#[test]
+fn a_save_from_before_the_schedule_loads_with_its_record_as_the_level() {
+    let p = Physics::default();
+    let game = Game::new(&p, Rules::default(), 5);
+    let save = game.to_save();
+    let t: Vec<&str> = save.split(' ').collect();
+    // blob3: score combo rng groups record level charged. blob2 kept the old
+    // levers' state too: score combo rng groups widened record raises charged.
+    let (head, rest) = (format!("blob2 {} {} {} {} 0 {} 0", t[1], t[2], t[3], t[4], t[5]), t[7..].join(" "));
+    let back = Game::from_save(Rules::default(), &format!("{head} {rest}")).expect("an old save");
+    assert_eq!((back.record, back.level), (game.record, game.record));
 }
