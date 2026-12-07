@@ -1,4 +1,4 @@
-//! The board: an N × N grid of cells, each empty or holding one die.
+//! The board: a W × H grid of cells, each empty or holding one die.
 
 use std::fmt;
 
@@ -75,23 +75,24 @@ pub struct Move {
 
 #[derive(Clone, PartialEq, Eq)]
 pub struct Board {
-    n: usize,
+    width: usize,
+    height: usize,
     cells: Vec<Option<Die>>,
 }
 
 impl Board {
-    pub fn new(n: usize) -> Self {
-        Self { n, cells: vec![None; n * n] }
+    pub fn new(width: usize, height: usize) -> Self {
+        Self { width, height, cells: vec![None; width * height] }
     }
 
     /// A board from rows of values, `.` for empty, separated by whitespace.
     /// Every die gets age 0. Handy in tests and for setting up positions.
     pub fn parse(rows: &[&str]) -> Self {
-        let n = rows.len();
-        let mut board = Board::new(n);
+        let (w, h) = (rows.first().map_or(0, |r| r.split_whitespace().count()), rows.len());
+        let mut board = Board::new(w, h);
         for (y, row) in rows.iter().enumerate() {
             let cells: Vec<&str> = row.split_whitespace().collect();
-            assert_eq!(cells.len(), n, "row {y} of a {n}×{n} board");
+            assert_eq!(cells.len(), w, "row {y} of a {w}×{h} board");
             for (x, c) in cells.into_iter().enumerate() {
                 if c != "." {
                     let value = c.parse().expect("a die value or '.'");
@@ -102,21 +103,32 @@ impl Board {
         board
     }
 
-    pub fn size(&self) -> usize {
-        self.n
+    /// Columns.
+    pub fn width(&self) -> usize {
+        self.width
+    }
+
+    /// Rows.
+    pub fn height(&self) -> usize {
+        self.height
     }
 
     pub fn contains(&self, p: Pos) -> bool {
-        p.x >= 0 && p.y >= 0 && (p.x as usize) < self.n && (p.y as usize) < self.n
+        p.x >= 0 && p.y >= 0 && (p.x as usize) < self.width && (p.y as usize) < self.height
+    }
+
+    fn index(&self, p: Pos) -> usize {
+        p.y as usize * self.width + p.x as usize
     }
 
     pub fn get(&self, p: Pos) -> Option<Die> {
-        if self.contains(p) { self.cells[p.y as usize * self.n + p.x as usize] } else { None }
+        if self.contains(p) { self.cells[self.index(p)] } else { None }
     }
 
     pub fn set(&mut self, p: Pos, die: Option<Die>) {
         assert!(self.contains(p), "{p:?} is off the board");
-        self.cells[p.y as usize * self.n + p.x as usize] = die;
+        let i = self.index(p);
+        self.cells[i] = die;
     }
 
     pub fn is_empty_at(&self, p: Pos) -> bool {
@@ -129,8 +141,8 @@ impl Board {
 
     /// Every cell, row by row.
     pub fn positions(&self) -> impl Iterator<Item = Pos> + use<> {
-        let n = self.n as i32;
-        (0..n).flat_map(move |y| (0..n).map(move |x| Pos::new(x, y)))
+        let (w, h) = (self.width as i32, self.height as i32);
+        (0..h).flat_map(move |y| (0..w).map(move |x| Pos::new(x, y)))
     }
 
     pub fn dice(&self) -> impl Iterator<Item = (Pos, Die)> + '_ {
@@ -144,7 +156,7 @@ impl Board {
         let mut hoods = Vec::new();
         for start in self.positions() {
             let Some(die) = self.get(start) else { continue };
-            let index = |p: Pos| p.y as usize * self.n + p.x as usize;
+            let index = |p: Pos| self.index(p);
             if seen[index(start)] {
                 continue;
             }
@@ -170,14 +182,14 @@ impl Board {
     /// Slides every die as far as it goes in `dir`, keeping their order along
     /// each line. Returns the moves, empty if the board was already settled.
     pub fn fall(&mut self, dir: Dir) -> Vec<Move> {
-        let n = self.n as i32;
+        let (w, h) = (self.width as i32, self.height as i32);
         let step = dir.step();
         // Each line starts at the far end (where dice come to rest) and walks back.
         let line_starts: Vec<Pos> = match dir {
-            Dir::Down => (0..n).map(|x| Pos::new(x, n - 1)).collect(),
-            Dir::Up => (0..n).map(|x| Pos::new(x, 0)).collect(),
-            Dir::Left => (0..n).map(|y| Pos::new(0, y)).collect(),
-            Dir::Right => (0..n).map(|y| Pos::new(n - 1, y)).collect(),
+            Dir::Down => (0..w).map(|x| Pos::new(x, h - 1)).collect(),
+            Dir::Up => (0..w).map(|x| Pos::new(x, 0)).collect(),
+            Dir::Left => (0..h).map(|y| Pos::new(0, y)).collect(),
+            Dir::Right => (0..h).map(|y| Pos::new(w - 1, y)).collect(),
         };
         let mut moves = Vec::new();
         for start in line_starts {
@@ -207,8 +219,8 @@ impl Board {
 impl fmt::Debug for Board {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         writeln!(f)?;
-        for y in 0..self.n as i32 {
-            let row: Vec<String> = (0..self.n as i32)
+        for y in 0..self.height as i32 {
+            let row: Vec<String> = (0..self.width as i32)
                 .map(|x| self.get(Pos::new(x, y)).map_or(".".into(), |d| d.value.to_string()))
                 .collect();
             writeln!(f, "  {}", row.join(" "))?;

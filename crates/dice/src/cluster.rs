@@ -59,7 +59,7 @@ impl Cluster {
 /// Spawn: draw a size, a shape of that size, and a value for each cell.
 /// `shift` is how far a mature draw lifts the values.
 pub(crate) fn spawn(rules: &Rules, rng: &mut Rng, shift: usize) -> Cluster {
-    let size = rng.weighted(&rules.size_weights) + 1;
+    let size = rng.weighted(&size_weights(rules)) + 1;
     let shapes = SHAPES[size - 1];
     let shape = shapes[rng.below(shapes.len())];
     let values = roll_values(rules, rng, size, shift);
@@ -68,6 +68,14 @@ pub(crate) fn spawn(rules: &Rules, rng: &mut Rng, shift: usize) -> Cluster {
         cluster = cluster.rotated();
     }
     cluster
+}
+
+/// The cluster-size weights, with sizes above `largest` dropped. If nothing
+/// is left, every cluster is a single die.
+pub fn size_weights(rules: &Rules) -> [f64; 3] {
+    let mut w = rules.size_weights;
+    w[rules.largest.clamp(1, 3)..].fill(0.0);
+    if w.iter().all(|&w| w <= 0.0) { [1.0, 0.0, 0.0] } else { w }
 }
 
 /// The spawn distribution, P(v) ∝ exp(−mass(v) / T) for v in 1..=max_value,

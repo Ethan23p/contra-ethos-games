@@ -3,7 +3,7 @@
 use std::fmt::Write;
 use std::str::SplitAsciiWhitespace;
 
-use crate::board::{Board, Die, Move, Pos};
+use crate::board::{Board, Die, Dir, Move, Pos};
 use crate::cluster::{self, Cluster};
 use crate::rng::Rng;
 use crate::{Rules, Survivor};
@@ -74,7 +74,7 @@ impl Game {
     /// every slot.
     pub fn new(rules: Rules, seed: u64) -> Self {
         let mut rng = Rng::new(seed);
-        let mut board = Board::new(rules.size);
+        let mut board = Board::new(rules.width, rules.height);
         let mut cells: Vec<Pos> = Vec::new();
         while cells.len() + 1 < rules.threshold.max(2) {
             let joins = |p: &Pos| cells.is_empty() || cells.iter().any(|c| c.manhattan(*p) == 1);
@@ -305,7 +305,10 @@ impl Game {
         if self.over {
             return String::new();
         }
-        let mut s = format!("dice1 {} {} {} {}", self.board.size(), self.score, self.tick, self.rng.state());
+        let gravity = self.rules.gravity.map_or(0, |d| Dir::ALL.iter().position(|&a| a == d).unwrap() + 1);
+        let (w, h) = (self.board.width(), self.board.height());
+        let mut s =
+            format!("dice2 {w} {h} {gravity} {} {} {} {}", self.rules.largest, self.score, self.tick, self.rng.state());
         let dice: Vec<_> = self.board.dice().collect();
         write!(s, " {}", dice.len()).unwrap();
         for (p, d) in dice {
@@ -322,14 +325,31 @@ impl Game {
     }
 
     /// A game from [`Game::to_save`], or `None` if the text isn't one or its
-    /// board and slots don't fit `rules`.
-    pub fn from_save(rules: Rules, text: &str) -> Option<Self> {
+    /// slots don't fit `rules`. The board's shape, gravity and largest cluster
+    /// come from the save, so a game resumes in the mode it was started in.
+    pub fn from_save(mut rules: Rules, text: &str) -> Option<Self> {
         let t = &mut text.split_ascii_whitespace();
-        if t.next()? != "dice1" || take::<usize>(t)? != rules.size {
+        match t.next()? {
+            // Before modes: a square board, under the current gravity.
+            "dice1" => {
+                let n = take(t)?;
+                (rules.width, rules.height) = (n, n);
+            }
+            "dice2" => {
+                (rules.width, rules.height) = (take(t)?, take(t)?);
+                rules.gravity = match take::<usize>(t)? {
+                    0 => None,
+                    g => Some(*Dir::ALL.get(g - 1)?),
+                };
+                rules.largest = take(t)?;
+            }
+            _ => return None,
+        }
+        if rules.width == 0 || rules.height == 0 {
             return None;
         }
         let (score, tick, rng) = (take(t)?, take(t)?, Rng::new(take(t)?));
-        let mut board = Board::new(rules.size);
+        let mut board = Board::new(rules.width, rules.height);
         for _ in 0..take::<usize>(t)? {
             let p = Pos::new(take(t)?, take(t)?);
             let die = Die { value: take(t)?, born: take(t)? };

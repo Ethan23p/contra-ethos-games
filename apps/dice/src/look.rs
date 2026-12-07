@@ -55,7 +55,7 @@ pub fn with_alpha(mut color: [f32; 4], alpha: f32) -> [f32; 4] {
 }
 
 /// Traditional pip layouts, on a grid from −1 to 1.
-fn pips(value: u32) -> &'static [(f32, f32)] {
+pub fn pips(value: u32) -> &'static [(f32, f32)] {
     match value {
         1 => &[(0.0, 0.0)],
         2 => &[(-1.0, -1.0), (1.0, 1.0)],
@@ -87,19 +87,27 @@ pub fn draw_die(s: &mut Shapes, c: &Config, center: Vec2, size: f32, value: u32,
     }
 }
 
-/// The board's geometry for an N × N grid. Cell coordinates are fractional:
-/// integer coordinates are cell centres.
+/// The board's geometry for a W × H grid, whose longer side spans the
+/// board's full world size. Cell coordinates are fractional: integer
+/// coordinates are cell centres.
 #[derive(Clone, Copy)]
 pub struct Layout {
-    pub n: usize,
+    pub width: usize,
+    pub height: usize,
     pub pitch: f32,
     origin: Vec2,
 }
 
 impl Layout {
-    pub fn new(n: usize) -> Self {
-        let pitch = (BOARD_SIDE - 2.0 * BOARD_PAD) / n as f32;
-        Self { n, pitch, origin: BOARD_CENTER - Vec2::splat(BOARD_SIDE * 0.5 - BOARD_PAD) }
+    pub fn new(width: usize, height: usize) -> Self {
+        let pitch = (BOARD_SIDE - 2.0 * BOARD_PAD) / width.max(height).max(1) as f32;
+        let cells = Vec2::new(width as f32, height as f32) * pitch;
+        Self { width, height, pitch, origin: BOARD_CENTER - cells * 0.5 }
+    }
+
+    /// The board's outer size in world units, padding included.
+    pub fn extent(&self) -> Vec2 {
+        Vec2::new(self.width as f32, self.height as f32) * self.pitch + Vec2::splat(2.0 * BOARD_PAD)
     }
 
     pub fn at(&self, cell: Vec2) -> Vec2 {
@@ -125,10 +133,11 @@ impl Layout {
     }
 
     pub fn draw(&self, s: &mut Shapes) {
-        s.rounded_rect(BOARD_CENTER + Vec2::new(0.0, 3.0), Vec2::splat(BOARD_SIDE), 2.5, rgba(INK, 0.5)).soft(8.0);
-        s.rounded_rect(BOARD_CENTER, Vec2::splat(BOARD_SIDE), 2.5, rgb(LINE));
-        for y in 0..self.n as i32 {
-            for x in 0..self.n as i32 {
+        let extent = self.extent();
+        s.rounded_rect(BOARD_CENTER + Vec2::new(0.0, 3.0), extent, 2.5, rgba(INK, 0.5)).soft(8.0);
+        s.rounded_rect(BOARD_CENTER, extent, 2.5, rgb(LINE));
+        for y in 0..self.height as i32 {
+            for x in 0..self.width as i32 {
                 self.cell_rect(s, Pos::new(x, y), Vec2::ZERO, rgb(CELL));
             }
         }
@@ -160,6 +169,7 @@ pub fn text_color(alpha: f32) -> [f32; 4] {
 
 /// Where the HUD goes: the score band anchored to the top in ems, the board
 /// fitted as large as it can go below it, and the staging area under that.
+/// The board keeps its shape; the staging area is as wide as a square board's.
 pub struct Hud {
     pub screen: Screen,
     pub view: View,
@@ -190,21 +200,21 @@ impl Hud {
     /// Room for the hint line at the bottom, in ems.
     const HINT: f32 = 2.0;
 
-    pub fn new(screen: Screen, slots: usize, board_pitch: f32, c: &Config) -> Self {
+    pub fn new(screen: Screen, slots: usize, board: &Layout, c: &Config) -> Self {
+        let board_pitch = board.pitch;
         let top = screen.em(Self::BAND);
         let pad = screen.em(c.board_pad);
         let floor = screen.size.y - screen.em(Self::HINT);
         let room = Vec2::new(screen.size.x - 2.0 * pad, floor - top - screen.em(c.staging_min));
         let side = room.min_element().max(screen.em(4.0));
-        let view = View::fit_area(
-            Vec2::splat(BOARD_SIDE),
-            BOARD_CENTER,
-            Vec2::new((screen.size.x - side) * 0.5, top),
-            Vec2::splat(side),
-        );
+        // The board keeps its shape and grows into the room it has, so a tall
+        // board takes height a square one would leave to the staging area.
+        let extent = board.extent();
+        let shown = extent * (room / extent).min_element().max(screen.em(4.0) / extent.max_element());
+        let view = View::fit_area(extent, BOARD_CENTER, Vec2::new((screen.size.x - shown.x) * 0.5, top), shown);
 
-        // Slots split the board's width, from just under the board to the hint.
-        let stage_top = top + side + pad.min(screen.em(1.0));
+        // Slots split a square board's width, from just under the board to the hint.
+        let stage_top = top + shown.y + pad.min(screen.em(1.0));
         let stage = Vec2::new(side, (floor - stage_top).max(0.0));
         let n = slots.max(1) as f32;
         let slot = Vec2::new(stage.x / n, stage.y);
@@ -225,11 +235,16 @@ impl Hud {
         s.view = self.view;
     }
 
-    pub fn score(&self, s: &mut Shapes, score: f64, best: f64) {
+    pub fn score(&self, s: &mut Shapes, score: f64, best: f64, mode: &str) {
         let sc = &self.screen;
         s.view = View::PIXELS;
         s.text(sc.at(Anchor::TOP, Vec2::new(0.0, sc.em(2.4))), sc.em(2.75), &format!("{}", score.round()), rgb(ACCENT));
-        s.text(sc.at(Anchor::TOP, Vec2::new(0.0, sc.em(4.4))), sc.em(0.8), &format!("BEST {}", best.round()), rgb(DIM));
+        s.text(
+            sc.at(Anchor::TOP, Vec2::new(0.0, sc.em(4.4))),
+            sc.em(0.8),
+            &format!("{mode} · BEST {}", best.round()),
+            rgb(DIM),
+        );
         s.view = self.view;
     }
 

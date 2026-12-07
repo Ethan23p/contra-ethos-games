@@ -1,18 +1,18 @@
 //! Every tunable: the rules (one field per spec constant) and the feel.
 //! `Default` holds the shipped values; paste Ethan's "Copy values" here.
 
-use dice::{Dir, Rules, Survivor};
+use dice::{Dir, Mode, Rules, Survivor};
 use engine::{Schema, Tunable};
 
 #[derive(Clone, PartialEq)]
 pub struct Config {
+    // Modes: each preset's board. Custom's rules are the player's, set in the menu.
+    pub packed_size: i32,
+    pub stacked_size: i32,
     // Rules, mirroring `dice::Rules`.
-    pub size: i32,
     pub base: f32,
     pub threshold: i32,
     pub score_per_mass: f32,
-    pub gravity: bool,
-    pub gravity_dir: usize,
     pub weight_1: f32,
     pub weight_2: f32,
     pub weight_3: f32,
@@ -71,14 +71,14 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        let rules = Rules::default();
+        let rules = Rules::packed();
+        let stacked = Rules::stacked();
         Self {
-            size: rules.size as i32,
+            packed_size: rules.width as i32,
+            stacked_size: stacked.width as i32,
             base: rules.base as f32,
             threshold: rules.threshold as i32,
             score_per_mass: rules.score_per_mass as f32,
-            gravity: false,
-            gravity_dir: 0,
             weight_1: rules.size_weights[0] as f32,
             weight_2: rules.size_weights[1] as f32,
             weight_3: rules.size_weights[2] as f32,
@@ -132,19 +132,19 @@ impl Tunable for Config {
     const KEY: &'static str = "dice";
 
     fn schema(s: &mut Schema<Self>) {
+        s.group("Modes").int("packed_size", "Packed board (restarts)", "N", 2..=12, |c| &mut c.packed_size).int(
+            "stacked_size",
+            "Stacked board (restarts)",
+            "N",
+            2..=12,
+            |c| &mut c.stacked_size,
+        );
         s.group("Rules")
-            .int("size", "Board size (restarts)", "N", 4..=6, |c| &mut c.size)
             .float("base", "Mass base b", "×", 1.1..=6.0, 0.1, |c| &mut c.base)
             .int("threshold", "Merge threshold m", "dice", 2..=8, |c| &mut c.threshold)
             .float("score_per_mass", "Score per mass", "", 0.0..=100.0, 1.0, |c| &mut c.score_per_mass)
             .toggle("oldest", "Merge into the oldest die (experiment)", |c| &mut c.oldest)
             .int("slots", "Slots on offer (restarts)", "", 1..=5, |c| &mut c.slots);
-        s.group("Gravity").toggle("gravity", "Gravity", |c| &mut c.gravity).choice(
-            "gravity_dir",
-            "Direction",
-            &["Down", "Up", "Left", "Right"],
-            |c| &mut c.gravity_dir,
-        );
         s.group("Spawn")
             .float("weight_1", "Weight: 1 die", "", 0.0..=100.0, 1.0, |c| &mut c.weight_1)
             .float("weight_2", "Weight: 2 dice", "", 0.0..=100.0, 1.0, |c| &mut c.weight_2)
@@ -205,13 +205,25 @@ impl Tunable for Config {
 }
 
 impl Config {
-    pub fn rules(&self) -> Rules {
+    /// The rules for a game in `mode`: the mode's board, gravity, largest
+    /// cluster and (for Custom) merge threshold, and everything else shared.
+    pub fn rules(&self, mode: Mode, custom: &Custom) -> Rules {
+        let (preset, width, height, threshold) = match mode {
+            Mode::Packed => (Rules::packed(), self.packed_size as usize, self.packed_size as usize, self.threshold),
+            Mode::Stacked => (Rules::stacked(), self.stacked_size as usize, self.stacked_size as usize, self.threshold),
+            Mode::Custom => {
+                let rules = Rules { gravity: custom.gravity, largest: custom.largest.clamp(1, 3), ..Rules::default() };
+                (rules, custom.width, custom.height, custom.threshold as i32)
+            }
+        };
         Rules {
-            size: self.size as usize,
+            width: width.max(1),
+            height: height.max(1),
+            gravity: preset.gravity,
+            largest: preset.largest,
             base: self.base as f64,
-            threshold: self.threshold as usize,
+            threshold: threshold.max(1) as usize,
             score_per_mass: self.score_per_mass as f64,
-            gravity: self.gravity.then(|| Dir::ALL[self.gravity_dir.min(3)]),
             size_weights: [self.weight_1 as f64, self.weight_2 as f64, self.weight_3 as f64],
             temperature: self.temperature as f64,
             mature: self.mature as f64,
@@ -240,5 +252,74 @@ impl Config {
     /// Seconds per cell of travel for a die of `value`.
     pub fn hop(&self, value: u32) -> f32 {
         (self.hop_ms * self.weight(value)).min(self.hop_max_ms) / 1000.0
+    }
+}
+
+/// Custom mode's own rules, which the player sets in the menu.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Custom {
+    pub width: usize,
+    pub height: usize,
+    pub gravity: Option<Dir>,
+    pub largest: usize,
+    pub threshold: usize,
+}
+
+impl Default for Custom {
+    /// Packed's rules, as a place to start from.
+    fn default() -> Self {
+        let r = Rules::packed();
+        Self { width: r.width, height: r.height, gravity: r.gravity, largest: r.largest, threshold: r.threshold }
+    }
+}
+
+impl std::fmt::Display for Custom {
+    /// "W H G L M", G being 0 for off or 1 + the index in `Dir::ALL`.
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let g = self.gravity.map_or(0, |d| Dir::ALL.iter().position(|&a| a == d).unwrap() + 1);
+        write!(f, "{} {} {g} {} {}", self.width, self.height, self.largest, self.threshold)
+    }
+}
+
+impl Custom {
+    pub fn parse(text: &str) -> Option<Self> {
+        let n: Vec<usize> = text.split_whitespace().map(|t| t.parse().ok()).collect::<Option<_>>()?;
+        let &[width, height, g, largest, threshold] = n.as_slice() else { return None };
+        let gravity = match g {
+            0 => None,
+            g => Some(*Dir::ALL.get(g - 1)?),
+        };
+        (width > 0 && height > 0).then_some(Self { width, height, gravity, largest, threshold })
+    }
+
+    /// The rules in a line, for its card.
+    pub fn describe(rules: &Rules) -> String {
+        let gravity = match rules.gravity {
+            None => "no gravity".to_string(),
+            Some(d) => format!("gravity {}", format!("{d:?}").to_lowercase()),
+        };
+        let clusters =
+            if rules.largest <= 1 { "single dice".to_string() } else { format!("clusters up to {}", rules.largest) };
+        format!("{}×{} · {gravity} · {clusters} · merge {}", rules.width, rules.height, rules.threshold)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mode_presets_come_through_the_config() {
+        let (c, custom) = (Config::default(), Custom::default());
+        // The panel's floats round some shared rules, so compare what the modes set.
+        let shape = |r: Rules| (r.width, r.height, r.gravity, r.largest, r.threshold);
+        assert_eq!(shape(c.rules(Mode::Packed, &custom)), shape(Rules::packed()));
+        assert_eq!(shape(c.rules(Mode::Stacked, &custom)), shape(Rules::stacked()));
+        assert_eq!(shape(c.rules(Mode::Custom, &custom)), shape(Rules::packed()), "Custom starts as Packed");
+        let tall = Custom { width: 4, height: 7, gravity: Some(Dir::Left), largest: 1, threshold: 4 };
+        let r = c.rules(Mode::Custom, &tall);
+        assert_eq!((r.width, r.height, r.gravity, r.largest, r.threshold), (4, 7, Some(Dir::Left), 1, 4));
+        assert_eq!(Custom::parse(&tall.to_string()), Some(tall));
+        assert_eq!(Custom::describe(&Rules::stacked()), "4×4 · gravity up · clusters up to 2 · merge 3");
     }
 }
