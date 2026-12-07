@@ -244,11 +244,8 @@ impl DiceApp {
         let c = &self.tuner.current;
         let cluster = self.game.slot(slot);
         let heaviest = cluster.cells.iter().map(|d| d.1).max().unwrap_or(1);
-        let (from, ms) = if cluster.len() == 1 {
-            (-TAU, c.spin_ms)
-        } else {
-            (-FRAC_PI_2, (c.rotate_ms * c.weight(heaviest)).min(c.rotate_max_ms))
-        };
+        let (from, ms) =
+            if cluster.len() == 1 { (-TAU, c.spin_ms) } else { (-FRAC_PI_2, c.rotate_ms * c.slow(heaviest)) };
         self.game.rotate(slot);
         self.turns[slot] = Turn { from, start: self.time, secs: ms / 1000.0 };
         self.save();

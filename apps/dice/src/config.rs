@@ -26,14 +26,19 @@ pub struct Config {
 
     // Weight: durations and intensities scale with mass^this.
     pub mass_exponent: f32,
+    /// Heavy dice are never more than this many times slower than a value-1 die.
+    pub heavy_ratio: f32,
     // Rotation.
     pub rotate_ms: f32,
-    pub rotate_max_ms: f32,
     pub spin_ms: f32,
-    // Placing and gravity.
+    // Placing.
     pub place_ms: f32,
+    // Gravity: falling dice start at the speed of one cell per `fall_ms`
+    // (scaled by weight) and gain speed at `fall_gravity` cells/s².
+    pub fall_ms: f32,
+    pub fall_gravity: f32,
+    // Merge flights: dice hop cell by cell to the survivor.
     pub hop_ms: f32,
-    pub hop_max_ms: f32,
     pub settle_beat_ms: f32,
     // The merge's pulse train: dice leave for the survivor one at a time and
     // each landing sends out a ring.
@@ -91,12 +96,13 @@ impl Default for Config {
             oldest: false,
 
             mass_exponent: 0.5,
+            heavy_ratio: 1.5,
             rotate_ms: 60.0,
-            rotate_max_ms: 200.0,
             spin_ms: 420.0,
             place_ms: 0.0,
+            fall_ms: 170.0,
+            fall_gravity: 0.0,
             hop_ms: 170.0,
-            hop_max_ms: 260.0,
             settle_beat_ms: 70.0,
             beat_ms: 110.0,
             speed_up: 10.0,
@@ -155,21 +161,29 @@ impl Tunable for Config {
             .toggle("no_repeat", "No repeated value in a cluster", |c| &mut c.no_repeat)
             .toggle("one_pair", "3 dice: exactly one pair", |c| &mut c.one_pair);
         // Durations scale with the dice's mass, which grows exponentially with
-        // value, so each mass-scaled duration has a cap: without one a value-12
-        // piece would take over a second to turn.
+        // value, so one ratio caps them all: without it a value-12 piece would
+        // take over a second to turn.
         s.group("Weight")
-            .float("mass_exponent", "Mass → feel exponent", "", -1.0..=2.0, 0.05, |c| &mut c.mass_exponent);
-        s.group("Rotation")
-            .float("rotate_ms", "Quarter turn, lightest piece", "ms", 0.0..=1000.0, 10.0, |c| &mut c.rotate_ms)
-            .float("rotate_max_ms", "Quarter turn cap (heavy pieces)", "ms", 0.0..=2000.0, 10.0, |c| {
-                &mut c.rotate_max_ms
+            .float("mass_exponent", "Heavier dice move slower: time × mass^this", "", -1.0..=2.0, 0.05, |c| {
+                &mut c.mass_exponent
             })
+            .float("heavy_ratio", "Heaviest dice: at most this much slower", "×", 1.0..=20.0, 0.05, |c| {
+                &mut c.heavy_ratio
+            });
+        s.group("Gravity (falling dice)")
+            .float("fall_ms", "First cell, value-1 die", "ms", 0.0..=1000.0, 10.0, |c| &mut c.fall_ms)
+            .float("fall_gravity", "Acceleration (0: steady speed)", "cells/s²", 0.0..=400.0, 1.0, |c| {
+                &mut c.fall_gravity
+            });
+        s.group("Rotation")
+            .float("rotate_ms", "Quarter turn, value-1 piece", "ms", 0.0..=1000.0, 10.0, |c| &mut c.rotate_ms)
             .float("spin_ms", "Single-die spin", "ms", 0.0..=2000.0, 10.0, |c| &mut c.spin_ms);
-        s.group("Place and fall")
-            .float("place_ms", "Drop settle", "ms", 0.0..=1000.0, 10.0, |c| &mut c.place_ms)
-            .float("hop_ms", "Hop per cell, lightest die", "ms", 0.0..=1000.0, 10.0, |c| &mut c.hop_ms)
-            .float("hop_max_ms", "Hop per cell cap (heavy dice)", "ms", 0.0..=2000.0, 10.0, |c| &mut c.hop_max_ms)
-            .float("settle_beat_ms", "Pause between waves", "ms", 0.0..=1000.0, 10.0, |c| &mut c.settle_beat_ms);
+        s.group("Place").float("place_ms", "Drop settle", "ms", 0.0..=1000.0, 10.0, |c| &mut c.place_ms);
+        s.group("Merge flight")
+            .float("hop_ms", "Hop per cell, value-1 die", "ms", 0.0..=1000.0, 10.0, |c| &mut c.hop_ms)
+            .float("settle_beat_ms", "Pause after each merge wave", "ms", 0.0..=1000.0, 10.0, |c| {
+                &mut c.settle_beat_ms
+            });
         s.group("Merge pulse")
             .float("beat_ms", "Time between departures", "ms", 10.0..=600.0, 5.0, |c| &mut c.beat_ms)
             .float("speed_up", "Speed-up per beat", "%", 0.0..=60.0, 1.0, |c| &mut c.speed_up)
@@ -249,9 +263,35 @@ impl Config {
         (omega * omega, 2.0 * zeta * omega)
     }
 
-    /// Seconds per cell of travel for a die of `value`.
+    /// How many times slower than a value-1 die a die of `value` moves:
+    /// mass^exponent, capped at the heavy ratio.
+    pub fn slow(&self, value: u32) -> f32 {
+        self.weight(value).min(self.heavy_ratio.max(1.0))
+    }
+
+    /// Seconds per cell of a merge flight for a die of `value`.
     pub fn hop(&self, value: u32) -> f32 {
-        (self.hop_ms * self.weight(value)).min(self.hop_max_ms) / 1000.0
+        self.hop_ms * self.slow(value) / 1000.0
+    }
+
+    /// Gravity: how many cells a die of `value` has fallen `t` seconds after
+    /// it starts. Every falling die follows this one curve until it lands, so
+    /// dice sharing a line never overlap.
+    pub fn fallen(&self, value: u32, t: f32) -> f32 {
+        let first = self.fall_ms * self.slow(value) / 1000.0;
+        let t = t.max(0.0);
+        let v0 = if first > 0.0 { 1.0 / first } else { f32::INFINITY };
+        v0 * t + 0.5 * self.fall_gravity.max(0.0) * t * t
+    }
+
+    /// Gravity: seconds for a die of `value` to fall `cells` cells.
+    pub fn fall_time(&self, value: u32, cells: f32) -> f32 {
+        let first = self.fall_ms * self.slow(value) / 1000.0;
+        if first <= 0.0 || cells <= 0.0 {
+            return 0.0;
+        }
+        let (v0, g) = (1.0 / first, self.fall_gravity.max(0.0));
+        if g < 1e-6 { cells / v0 } else { ((v0 * v0 + 2.0 * g * cells).sqrt() - v0) / g }
     }
 }
 
@@ -320,6 +360,12 @@ mod tests {
         let r = c.rules(Mode::Custom, &tall);
         assert_eq!((r.width, r.height, r.gravity, r.largest, r.threshold), (4, 7, Some(Dir::Left), 1, 4));
         assert_eq!(Custom::parse(&tall.to_string()), Some(tall));
+        // Gravity: the curve and its timing agree, and acceleration shortens a long fall.
+        let mut g = Config { fall_gravity: 60.0, ..Config::default() };
+        let t = g.fall_time(1, 4.0);
+        assert!((g.fallen(1, t) - 4.0).abs() < 1e-3);
+        g.fall_gravity = 0.0;
+        assert!(g.fall_time(1, 4.0) > t);
         assert_eq!(Custom::describe(&Rules::stacked()), "4×4 · gravity up · clusters up to 2 · merge 3");
     }
 }

@@ -7,7 +7,7 @@
 
 use dice::{Dir, Mode};
 use engine::glam::Vec2;
-use engine::{Anchor, Input, Screen, Shapes, View};
+use engine::{Anchor, Input, Phase, Screen, Shapes, View};
 
 use crate::config::Custom;
 use crate::look::*;
@@ -163,6 +163,9 @@ pub struct ModeMenu {
     /// How far the screen is scrolled down, in pixels.
     scroll: f32,
     drag_from: Option<(f32, f32)>,
+    /// The logo die a pressed finger is on: a press that starts on the logo
+    /// spins each die it slides across, instead of scrolling.
+    poking: Option<Option<usize>>,
     /// When each logo die was last poked, for its spin.
     spins: [f32; 7],
     time: f32,
@@ -192,6 +195,7 @@ impl ModeMenu {
             custom_open: false,
             scroll: 0.0,
             drag_from: None,
+            poking: None,
             spins: [-10.0; LOGO],
             time: 0.0,
         }
@@ -296,6 +300,15 @@ impl ModeMenu {
         (items, y)
     }
 
+    /// The logo die under `p` (a screen point), if any.
+    fn logo_at(&self, p: Vec2, s: &Screen, info: &Info) -> Option<usize> {
+        let at = p + Vec2::new(0.0, self.scroll);
+        self.layout(s, info).0.iter().find_map(|i| match i.hit {
+            Hit::Logo(n) if i.contains(at) => Some(n),
+            _ => None,
+        })
+    }
+
     fn max_scroll(&self, s: &Screen, info: &Info) -> f32 {
         (self.layout(s, info).1 - s.size.y).max(0.0)
     }
@@ -313,7 +326,27 @@ impl ModeMenu {
             };
         }
         match input {
-            Input::DragStart(p) => self.drag_from = Some((p.y, self.scroll)),
+            // The logo answers the finger itself, not its gestures.
+            Input::Pointer(p) => match p.phase {
+                Phase::Down => {
+                    let die = self.logo_at(p.pos, &s, info);
+                    self.poking = die.map(|i| {
+                        self.spins[i] = self.time;
+                        Some(i)
+                    });
+                }
+                Phase::Move => {
+                    if let Some(last) = self.poking {
+                        let die = self.logo_at(p.pos, &s, info);
+                        if let Some(i) = die.filter(|&i| Some(i) != last) {
+                            self.spins[i] = self.time;
+                        }
+                        self.poking = Some(die);
+                    }
+                }
+                Phase::Up | Phase::Cancel => self.poking = None,
+            },
+            Input::DragStart(p) if self.logo_at(p, &s, info).is_none() => self.drag_from = Some((p.y, self.scroll)),
             Input::Drag(p) => {
                 if let Some((y0, from)) = self.drag_from {
                     self.scroll = (from + y0 - p.y).clamp(0.0, self.max_scroll(&s, info));
@@ -343,7 +376,8 @@ impl ModeMenu {
             Action::Play { mode, resume }
         };
         match hit {
-            Hit::Logo(i) => self.spins[i] = self.time,
+            // Spun on the press already.
+            Hit::Logo(_) => {}
             Hit::Continue => return play(self, info.live, true),
             Hit::Card(mode) => return play(self, mode, info.card(mode).resume.is_some()),
             Hit::Fresh(mode) => return play(self, mode, false),
@@ -610,6 +644,26 @@ mod tests {
         assert_eq!(m.custom.gravity, Some(Dir::Up));
         let p = at(&m, Hit::StartCustom, &info);
         assert_eq!(m.input(Input::Tap(p), screen(), &info), Action::Play { mode: Mode::Custom, resume: false });
+    }
+
+    #[test]
+    fn a_finger_sliding_over_the_logo_spins_each_die_it_crosses() {
+        use engine::Pointer;
+        let mut m = ModeMenu::unsaved();
+        let info = info(false);
+        m.show();
+        m.time = 5.0;
+        let press =
+            |m: &mut ModeMenu, phase, pos| m.input(Input::Pointer(Pointer { id: 1, phase, pos }), screen(), &info);
+        let [first, second, third] = [0, 1, 2].map(|i| at(&m, Hit::Logo(i), &info));
+        press(&mut m, Phase::Down, first);
+        press(&mut m, Phase::Move, second);
+        m.input(Input::DragStart(first), screen(), &info);
+        press(&mut m, Phase::Move, third);
+        assert_eq!(m.spins[..3], [5.0, 5.0, 5.0], "every die crossed spun");
+        assert_eq!(m.scroll, 0.0, "and the screen didn't scroll");
+        press(&mut m, Phase::Up, third);
+        assert!(m.spins[3..].iter().all(|&t| t < 0.0));
     }
 
     #[test]

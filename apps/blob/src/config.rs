@@ -146,6 +146,12 @@ impl Default for Config {
             glimmer_period: 4.2,
             glimmer_strength: 0.8,
             sparkles: 1,
+            // Ethan's look pass, 2026-12-07.
+            ramp_overlay: 0.8,
+            digit_outline: 0.8,
+            digit_outline_width: 0.045,
+            digit_shadow_x: 0.055,
+            digit_shadow_y: 0.045,
             ..Self::from_physics(Physics::default())
         }
     }

@@ -108,7 +108,7 @@ impl Player {
             Step::Fall(moves) => {
                 let value = moves.iter().map(|m| m.die.value).max().unwrap_or(1);
                 let cells = moves.iter().map(|m| m.from.manhattan(m.to)).max().unwrap_or(0);
-                c.hop(value) * cells as f32
+                c.fall_time(value, cells as f32)
             }
             Step::Merge(merges) => {
                 let last = merges.iter().flat_map(|m| self.flights(m, c)).map(|f| f.landing()).fold(0.0, f32::max);
@@ -222,12 +222,12 @@ impl Player {
             }
             Some(Step::Fall(moves)) => {
                 let value = moves.iter().map(|m| m.die.value).max().unwrap_or(1);
-                let hop = c.hop(value).max(1e-3);
+                let fallen = c.fallen(value, t);
                 moves
                     .iter()
                     .map(|m| {
                         let cells = m.from.manhattan(m.to) as f32;
-                        let s = (t / hop).min(cells);
+                        let s = fallen.min(cells);
                         // Constant speed, easing only into the last cell, so dice
                         // sharing a line never overlap.
                         let s =
