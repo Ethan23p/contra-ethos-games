@@ -85,6 +85,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [x] Digit treatment: a hard shadow at 80% opacity, shifted 0.065 × digit right and down, with no outline (Ethan, 2026-10-31).
 - [x] Phone pass on the look, and on the dice slots and layout (Ethan, 2026-10-31).
 - [x] Digit pass (2026-12-06): the shadow takes the colour opposite the digits (light digits get a dark shadow, dark digits a light one); values abbreviate from five digits (16384 is 16k, then M, B, T, aa, ab, … without end, `engine::number`); values have no ceiling (`blob::Value` keeps the exponent, the score is an exact big integer); digits fit the blob less a padding, capped at a largest size; the pool line shows only its lowest and highest values; text edges are smooth at any size (the glyph atlas is supersampled 8× and baked at build time by `crates/engine/build.rs`).
+- [x] Pool difficulty schedule (2026-12-07): growth (every value from 2), grace from 4096 (the floor rises, the pool holds at 11 values), slip from 512k (one more value every 4th doubling), a new group at 16M; grace → slip → group repeats as eras of 12 doublings up to 6 groups (`Rules::width`, `Rules::groups`, `Game::level`). Replaces the random levers. `cargo run -p blob --example pool` prints the pool per peak.
 
 ### 4. Publish
 - [x] Release builds: a 1.25 MB gzipped budget per game that fails the deploy (`web/build.sh`), a loading screen, and a message when WebGPU isn't available or finds no adapter.
@@ -121,6 +122,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 - [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
 - [ ] Check the loading screen and the no-WebGPU message on screen; neither has been seen yet.
 - [ ] Phase 5 design pass, when Ethan calls it.
+- [ ] Ethan's phone pass on the pool schedule, and his call on how it continues past 16M (eras as built, or a cushioned new group).
 - [ ] Ethan's phone pass on the digit padding and largest size. (Settled 2026-12-06: light shadows on dark digits stay at 80%, letter suffixes after T, the score abbreviates past 9 digits.)
 
 ## Open decisions
@@ -189,3 +191,4 @@ None right now.
 | 2026-12-03 | Blob groups draw their colours per game from the piece colours, farthest-apart with jitter, saved with the game; blob digits pick light or dark by contrast. | Ethan: blob groups have no order, "variety would be better than a strict order". On Chasm the light pieces made white digits unreadable. |
 | 2026-12-06 | Numbers abbreviate from five digits by dropping the remainder (16k, 131k, 1M), with suffixes k, M, B, T and then aa, ab, … zz, aaa, … that never run out (`engine::number`). Blob values are kept as exponents and the score as an exact big integer (num-bigint), so there's no largest value. | Ethan: "don't assume about the highest value a player will ever reach". Before this, values saturated at 2^32, reachable in about a hundred good launches. Letter pairs are the idle-game convention and never run out; named scales (Qa, Qi, …) end at 10^303. |
 | 2026-12-06 | The glyph atlas is baked at build time (`crates/engine/build.rs`) from 8× supersampled distance fields, instead of built at startup from a 64 px bitmap. | The 64 px bitmap's pixel steps showed as jagged edges on large digits. Baking makes the finer field free at page load (it was about 10 ms to build before; 8× would be seconds), for about 100 KB more gzipped wasm. |
+| 2026-12-07 | Blob difficulty is a fixed schedule on the earned record (`Game::level`), replacing the random group/pool levers: growth, grace from 2^12, slip every 4 doublings from 2^19, a new group at 2^24, repeating as eras of `group_at − grace_at` doublings. Saves move to `blob3`; `blob2` saves load with their record as the level. | Ethan's description of the pool (grace, slip, new group); he asked for an algorithm that emulates the periods. Repeating eras past 16M is Claude's extrapolation, open in the spec. |
