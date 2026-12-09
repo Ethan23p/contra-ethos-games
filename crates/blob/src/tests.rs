@@ -472,9 +472,15 @@ fn merging_a_merged_blob_waits_the_chain_delay_before_merging_again() {
 
 // The game: pool window, draw, scoring, exclude, nova, ending.
 
-/// A game on a hand-built field, with the queue filled for its peak.
+/// Rules whose pool holds 3 values at any peak, so exclusion is easy to see.
+fn narrow() -> Rules {
+    Rules { grace_at: 4, slip_at: 1000, group_at: 1000, ..Rules::default() }
+}
+
+/// A game on a hand-built field, with the queue filled for its peak, on
+/// [`narrow`] rules.
 fn game(p: &Physics, blobs: &[(u8, u32, Vec2)]) -> Game {
-    let mut g = past_opening(p, Rules::default(), 1);
+    let mut g = past_opening(p, narrow(), 1);
     for &(group, value, pos) in blobs {
         g.field.add(group, value, pos);
     }
@@ -825,33 +831,40 @@ fn opening_stays_with_one_group_when_that_is_the_cap() {
 }
 
 #[test]
-fn difficulty_each_doubling_of_the_record_raises_the_level() {
+fn difficulty_each_doubling_of_the_record_counts() {
     let p = calm();
     let mut g = game(&p, &bystanders());
-    (g.record, g.level) = (3, 3);
+    g.record = 3;
     g.field.add(0, 16, Vec2::new(0.0, 200.0));
     g.step(&p, DT);
-    assert_eq!((g.record, g.level), (4, 4));
+    assert_eq!(g.record, 4);
     g.field.add(0, 128, Vec2::new(0.0, 300.0));
     g.step(&p, DT);
-    assert_eq!((g.record, g.level), (7, 7), "a big jump counts every doubling");
+    assert_eq!(g.record, 7, "a big jump counts every doubling");
 }
 
+/// Novas used to leave the schedule behind the peak, so blobs of 64 and
+/// below were excluded long before 4096.
 #[test]
-fn difficulty_ignores_a_nova_seed_merging_down() {
+fn difficulty_a_nova_seed_merging_down_keeps_every_value_from_2_in_the_pool() {
     let p = calm();
-    let mut g = game(&p, &bystanders());
-    (g.record, g.level, g.charged) = (3, 3, false);
-    g.field.add(0, 64, Vec2::new(0.0, 200.0));
+    let mut g = past_opening(&p, Rules::default(), 1);
+    for (group, value, pos) in bystanders() {
+        g.field.add(group, value, pos);
+    }
+    (g.record, g.charged) = (3, false);
+    g.field.add(0, 1024, Vec2::new(0.0, 200.0));
     g.step(&p, DT);
-    assert_eq!((g.record, g.level), (6, 3));
+    assert_eq!(g.record, 10);
+    assert_eq!(g.pool(), span(1, 9));
+    assert_eq!(values(&g.field), vec![2, 4, 8, 1024], "nothing excluded");
 }
 
 #[test]
 fn difficulty_a_new_group_arrives_by_the_launcher() {
     let p = calm();
     let mut g = game(&p, &bystanders());
-    (g.groups, g.record, g.level) = (2, 23, 23);
+    (g.groups, g.record) = (2, 23);
     g.field.add(0, 1 << 24, Vec2::new(0.0, 200.0));
     g.step(&p, DT);
     assert_eq!(g.groups, 2, "not yet");
@@ -863,10 +876,10 @@ fn difficulty_a_new_group_arrives_by_the_launcher() {
 }
 
 #[test]
-fn difficulty_reaches_the_pool_as_the_level_rises() {
+fn difficulty_reaches_the_pool_as_the_record_rises() {
     let p = calm();
-    let mut g = game(&p, &bystanders());
-    (g.record, g.level) = (11, 11);
+    let mut g = past_opening(&p, Rules::default(), 1);
+    g.record = 11;
     g.field.add(0, 8192, Vec2::new(0.0, 200.0));
     g.step(&p, DT);
     assert_eq!(g.pool(), span(2, 12));
@@ -877,7 +890,7 @@ fn exclude_off_low_values_stay_in_the_pool_until_their_last_blob_leaves() {
     let p = calm();
     let mut blobs = bystanders();
     blobs.push((0, 128, Vec2::new(0.0, 150.0)));
-    let mut g = past_opening(&p, Rules { exclude: false, ..Rules::default() }, 1);
+    let mut g = past_opening(&p, Rules { exclude: false, ..narrow() }, 1);
     for (group, value, pos) in blobs {
         g.field.add(group, value, pos);
     }
@@ -1011,14 +1024,18 @@ fn values_read_and_write_as_exact_numbers() {
 }
 
 #[test]
-fn a_save_from_before_the_schedule_loads_with_its_record_as_the_level() {
+fn a_save_from_before_the_schedule_fix_loads_with_its_record() {
     let p = Physics::default();
     let game = Game::new(&p, Rules::default(), 5);
     let save = game.to_save();
     let t: Vec<&str> = save.split(' ').collect();
-    // blob3: score combo rng groups record level charged. blob2 kept the old
-    // levers' state too: score combo rng groups widened record raises charged.
-    let (head, rest) = (format!("blob2 {} {} {} {} 0 {} 0", t[1], t[2], t[3], t[4], t[5]), t[7..].join(" "));
-    let back = Game::from_save(Rules::default(), &format!("{head} {rest}")).expect("an old save");
-    assert_eq!((back.record, back.level), (game.record, game.record));
+    // blob4: score combo rng groups record charged. blob3 had a level after
+    // the record; blob2 had widened before it and raises after it.
+    let rest = t[6..].join(" ");
+    let blob3 = format!("blob3 {} {} {} {} {} 3 {rest}", t[1], t[2], t[3], t[4], t[5]);
+    let blob2 = format!("blob2 {} {} {} {} 0 {} 0 {rest}", t[1], t[2], t[3], t[4], t[5]);
+    for old in [blob3, blob2] {
+        let back = Game::from_save(Rules::default(), &old).expect("an old save");
+        assert_eq!(back.to_save(), save);
+    }
 }
