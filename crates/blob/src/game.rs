@@ -45,6 +45,9 @@ pub struct Rules {
     pub nova_blobs: usize,
     /// Whether a nova takes one blob left of a group, or of the whole field.
     pub group_nova: bool,
+    /// Each blob a nova seeds sits out merging for its own random time, up
+    /// to this long (s), so the seeds merge a few at a time.
+    pub nova_cooldown: f32,
     /// The game ends when a blob stays outside the rim this long (s).
     pub grace: f32,
 }
@@ -65,6 +68,7 @@ impl Default for Rules {
             nova_bonus: 2000,
             nova_blobs: 4,
             group_nova: true,
+            nova_cooldown: 3.0,
             grace: 6.5,
         }
     }
@@ -188,7 +192,7 @@ impl Game {
         if self.over {
             return String::new();
         }
-        let mut s = format!("blob4 {} {} {}", self.score, self.combo, self.rng.state());
+        let mut s = format!("blob5 {} {} {}", self.score, self.combo, self.rng.state());
         let charged = self.charged as u8;
         write!(s, " {} {} {charged}", self.groups, self.record).unwrap();
         self.field.save(&mut s);
@@ -216,11 +220,11 @@ impl Game {
         let t = &mut text.split_ascii_whitespace();
         // Older saves hold state the schedule no longer reads: blob2 the
         // random levers' (between groups and record, and after it), blob3
-        // a level that lagged the record.
+        // a level that lagged the record. Before blob5, blobs had no cooldown.
         let version = t.next()?;
         let (score, combo, rng) = (take(t)?, take(t)?, Rng::new(take(t)?));
         let (groups, record) = match version {
-            "blob4" => (take(t)?, take(t)?),
+            "blob5" | "blob4" => (take(t)?, take(t)?),
             "blob3" => {
                 let (groups, record, _level): (u8, u32, u32) = (take(t)?, take(t)?, take(t)?);
                 (groups, record)
@@ -232,7 +236,7 @@ impl Game {
             _ => return None,
         };
         let charged = take::<u8>(t)? != 0;
-        let field = Field::load(t)?;
+        let field = Field::load(t, version == "blob5")?;
         let mut windows = Vec::new();
         for _ in 0..take::<usize>(t)? {
             windows.push(take(t)?);
@@ -427,7 +431,7 @@ impl Game {
 
     /// Nova: when a merge leaves one blob of its group, +bonus, and Seed
     /// replaces it with blobs of its value or half of it, in the groups in
-    /// play. A group's first blob has merged with nothing, so it's safe. One
+    /// play, each sitting out merging for its own random cooldown. A group's first blob has merged with nothing, so it's safe. One
     /// nova per launch. A field emptied outright reseeds as a new game would.
     fn nova(&mut self, p: &Physics, merged: &[u8]) {
         let f = &self.field;
@@ -453,6 +457,11 @@ impl Game {
         self.field.scatter(p, &mut self.rng, b.pos, count, self.groups, |rng| {
             if rng.below(2) == 0 { value } else { value.halved().max(Value::pow2(1)) }
         });
+        let longest = self.rules.nova_cooldown.max(0.0);
+        let seeds = self.field.blobs.len() - count;
+        for seed in &mut self.field.blobs[seeds..] {
+            seed.cooldown = self.rng.unit() as f32 * longest;
+        }
         self.events.push(Event::Nova { value, at: b.pos, bonus: self.rules.nova_bonus });
     }
 

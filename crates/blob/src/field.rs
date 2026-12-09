@@ -25,6 +25,10 @@ pub struct Blob {
     /// Seconds before it may begin a merge: set when a launched blob lands
     /// (the merge delay) and when a merge makes it (the chain delay).
     pub wait: f32,
+    /// Seconds before it takes part in merging at all: until then it's in no
+    /// neighborhood and joins no merge. A nova gives each seed its own, so
+    /// the seeds merge a few at a time instead of all at once.
+    pub cooldown: f32,
 }
 
 impl Blob {
@@ -135,7 +139,7 @@ impl Field {
         for b in &self.blobs {
             let launched = b.launched as u8;
             write!(s, " {} {} {} {} {}", b.id, b.group, b.value, b.pos.x, b.pos.y).unwrap();
-            write!(s, " {} {} {launched} {}", b.vel.x, b.vel.y, b.wait).unwrap();
+            write!(s, " {} {} {launched} {} {}", b.vel.x, b.vel.y, b.wait, b.cooldown).unwrap();
         }
         write!(s, " {}", self.bonds.len()).unwrap();
         for (a, b) in &self.bonds {
@@ -143,8 +147,9 @@ impl Field {
         }
     }
 
-    /// A field written by [`Field::save`].
-    pub(crate) fn load(t: &mut SplitAsciiWhitespace) -> Option<Self> {
+    /// A field written by [`Field::save`]; `cooldowns` is false for saves
+    /// from before blobs had one.
+    pub(crate) fn load(t: &mut SplitAsciiWhitespace, cooldowns: bool) -> Option<Self> {
         let centre = Vec2::new(take(t)?, take(t)?);
         let (jolt, next_id) = (take(t)?, take(t)?);
         let mut field = Self { centre, jolt, next_id, ..Self::default() };
@@ -153,7 +158,8 @@ impl Field {
             let pos = Vec2::new(take(t)?, take(t)?);
             let vel = Vec2::new(take(t)?, take(t)?);
             let (launched, wait) = (take::<u8>(t)? != 0, take(t)?);
-            field.blobs.push(Blob { id, group, value, pos, vel, merging: None, launched, wait });
+            let cooldown = if cooldowns { take(t)? } else { 0.0 };
+            field.blobs.push(Blob { id, group, value, pos, vel, merging: None, launched, wait, cooldown });
         }
         for _ in 0..take::<usize>(t)? {
             field.bonds.push((take(t)?, take(t)?));
@@ -174,7 +180,17 @@ impl Field {
     pub fn add(&mut self, group: u8, value: impl Into<Value>, pos: Vec2) -> u32 {
         let value = value.into();
         let id = self.id();
-        self.blobs.push(Blob { id, group, value, pos, vel: Vec2::ZERO, merging: None, launched: false, wait: 0.0 });
+        self.blobs.push(Blob {
+            id,
+            group,
+            value,
+            pos,
+            vel: Vec2::ZERO,
+            merging: None,
+            launched: false,
+            wait: 0.0,
+            cooldown: 0.0,
+        });
         id
     }
 
@@ -257,6 +273,7 @@ impl Field {
         }
         for b in &mut self.blobs {
             b.wait = (b.wait - dt).max(0.0);
+            b.cooldown = (b.cooldown - dt).max(0.0);
         }
         self.jolt = (self.jolt - dt).max(0.0);
         if !self.blobs.is_empty() {
@@ -426,7 +443,8 @@ impl Field {
         // An identical blob that touches a converging blob joins its merge,
         // once it's done waiting.
         for i in 0..n {
-            if self.blobs[i].merging.is_some() || self.blobs[i].wait > 0.0 {
+            let b = &self.blobs[i];
+            if b.merging.is_some() || b.wait > 0.0 || b.cooldown > 0.0 {
                 continue;
             }
             let join = (0..n).find_map(|j| {
@@ -456,7 +474,7 @@ impl Field {
         for i in 0..n {
             for j in i + 1..n {
                 let (a, b) = (&self.blobs[i], &self.blobs[j]);
-                if a.merging.is_some() || b.merging.is_some() {
+                if a.merging.is_some() || b.merging.is_some() || a.cooldown > 0.0 || b.cooldown > 0.0 {
                     continue;
                 }
                 let t = touching(a, b);

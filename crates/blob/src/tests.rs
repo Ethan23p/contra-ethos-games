@@ -1024,18 +1024,72 @@ fn values_read_and_write_as_exact_numbers() {
 }
 
 #[test]
-fn a_save_from_before_the_schedule_fix_loads_with_its_record() {
+fn a_save_from_before_cooldowns_or_the_schedule_fix_loads() {
     let p = Physics::default();
     let game = Game::new(&p, Rules::default(), 5);
     let save = game.to_save();
     let t: Vec<&str> = save.split(' ').collect();
-    // blob4: score combo rng groups record charged. blob3 had a level after
-    // the record; blob2 had widened before it and raises after it.
-    let rest = t[6..].join(" ");
+    // blob5: score combo rng groups record charged, then the field: centre,
+    // jolt, next id, blob count, and 10 numbers per blob, its cooldown last.
+    // blob4 blobs had no cooldown; blob3 had a level after the record; blob2
+    // had widened before the record and raises after it.
+    let blobs: usize = t[11].parse().unwrap();
+    let mut rest: Vec<&str> = t[6..12].to_vec();
+    for k in 0..blobs {
+        rest.extend(&t[12 + 10 * k..12 + 10 * k + 9]);
+    }
+    rest.extend(&t[12 + 10 * blobs..]);
+    let rest = rest.join(" ");
+    let blob4 = format!("blob4 {} {} {} {} {} {rest}", t[1], t[2], t[3], t[4], t[5]);
     let blob3 = format!("blob3 {} {} {} {} {} 3 {rest}", t[1], t[2], t[3], t[4], t[5]);
     let blob2 = format!("blob2 {} {} {} {} 0 {} 0 {rest}", t[1], t[2], t[3], t[4], t[5]);
-    for old in [blob3, blob2] {
+    for old in [blob4, blob3, blob2] {
         let back = Game::from_save(Rules::default(), &old).expect("an old save");
         assert_eq!(back.to_save(), save);
     }
+}
+
+#[test]
+fn nova_seeds_each_sit_out_merging_for_their_own_cooldown() {
+    let p = calm();
+    let mut g = trio_among_others(&p);
+    g.rules.nova_cooldown = 3.0;
+    let before: Vec<u32> = g.field.blobs.iter().map(|b| b.id).collect();
+    let events = play(&mut g, &p, 1.0);
+    assert!(events.iter().any(|e| matches!(e, Event::Nova { .. })));
+    let seeds: Vec<f32> = g.field.blobs.iter().filter(|b| !before.contains(&b.id)).map(|b| b.cooldown).collect();
+    assert!(seeds.len() > 1 && seeds.iter().all(|&c| c < 3.0));
+    let (lo, hi) = seeds.iter().fold((f32::MAX, 0.0f32), |(lo, hi), &c| (lo.min(c), hi.max(c)));
+    assert!(hi - lo > 0.5, "cooldowns vary: {seeds:?}");
+}
+
+#[test]
+fn merging_a_cooling_blob_is_in_no_neighborhood_until_its_cooldown_ends() {
+    let p = Physics { m: 2, ..calm() };
+    let mut f = Field::new();
+    let ids = row(&mut f, &[(0, 8), (0, 8)], 39.0);
+    f.blobs.iter_mut().find(|b| b.id == ids[1]).unwrap().cooldown = 0.5;
+    let early = run(&mut f, &p, 0.3);
+    assert!(!early.iter().any(|e| matches!(e, Event::MergeBegan { .. })), "not while cooling");
+    let late = run(&mut f, &p, 1.0);
+    assert!(late.iter().any(|e| matches!(e, Event::Merged { .. })), "then it merges");
+}
+
+/// A nova of many seeds merges a few at a time, so it can't balloon: no blob
+/// ends up worth more than the seeds add up to.
+#[test]
+fn nova_a_big_seed_merges_in_steps_without_ballooning() {
+    let p = Physics { m: 2, ..Physics::default() };
+    let mut g = past_opening(&p, Rules { nova_blobs: 20, ..Rules::default() }, 3);
+    (g.groups, g.record) = (1, 12);
+    let v = Value::pow2(10);
+    for x in [-30.0, 30.0] {
+        g.field.add(0, v, Vec2::new(x, 0.0));
+    }
+    let events = play(&mut g, &p, 8.0);
+    assert!(events.iter().any(|e| matches!(e, Event::Nova { .. })));
+    let merges = events.iter().filter(|e| matches!(e, Event::Merged { .. })).count();
+    assert!(merges > 3, "several merges, not one: {merges}");
+    // 20 seeds of at most 2^11 add up to under 2^16.
+    assert!(g.peak() < Value::pow2(16), "peak {}", g.peak());
 }
