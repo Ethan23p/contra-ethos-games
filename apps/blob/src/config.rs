@@ -47,6 +47,7 @@ pub struct Config {
     pub group_at: i32,
     pub max_groups: i32,
     pub group_nova: bool,
+    pub nova_cooldown: f32,
     pub falloff: f32,
     pub queue: i32,
     pub combo_launches: i32,
@@ -224,6 +225,7 @@ impl Config {
             group_at: r.group_at as i32,
             max_groups: r.max_groups as i32,
             group_nova: r.group_nova,
+            nova_cooldown: r.nova_cooldown,
             falloff: r.falloff as f32,
             queue: r.queue as i32,
             combo_launches: r.combo_launches as i32,
@@ -243,6 +245,7 @@ impl Config {
             group_at: self.group_at.max(1) as u32,
             max_groups: self.max_groups.clamp(1, blob::GROUPS as i32) as u8,
             group_nova: self.group_nova,
+            nova_cooldown: self.nova_cooldown.max(0.0),
             falloff: self.falloff as f64,
             queue: self.queue.max(1) as usize,
             combo_launches: self.combo_launches.max(1) as usize,
@@ -322,7 +325,8 @@ impl Tunable for Config {
             .int("queue", "Queue length", "", 1..=6, |c| &mut c.queue)
             .int("combo_launches", "Combo counts over", "launches", 1..=20, |c| &mut c.combo_launches)
             .int("nova_bonus", "Nova bonus", "points", 0..=100_000, |c| &mut c.nova_bonus)
-            .int("nova_per_group", "Nova seeds per group", "blobs", 1..=40, |c| &mut c.nova_blobs)
+            .int("nova_per_group", "Nova seeds per group", "blobs", 1..=100, |c| &mut c.nova_blobs)
+            .float("nova_cooldown", "Nova seeds wait up to", "s", 0.0..=30.0, 0.1, |c| &mut c.nova_cooldown)
             .toggle("group_nova", "Nova when one of a group is left", |c| &mut c.group_nova)
             .float("grace", "Grace outside the rim", "s", 0.5..=60.0, 0.1, |c| &mut c.grace);
         s.group("Difficulty")
