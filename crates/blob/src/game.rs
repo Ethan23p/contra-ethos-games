@@ -66,9 +66,9 @@ impl Default for Rules {
             queue: 2,
             combo_launches: 3,
             nova_bonus: 2000,
-            nova_blobs: 4,
+            nova_blobs: 12,
             group_nova: true,
-            nova_cooldown: 3.0,
+            nova_cooldown: 1.0,
             grace: 6.5,
         }
     }
