@@ -723,7 +723,7 @@ fn exclude_a_merging_blob_finishes_its_merge_first() {
 }
 
 #[test]
-fn nova_a_merge_leaving_one_blob_scores_2000_and_seeds_12_of_its_value_or_half() {
+fn nova_a_merge_leaving_one_blob_scores_2000_and_seeds_12_per_group_of_its_value_or_half() {
     let p = calm();
     let mut g = game(&p, &[(0, 8, Vec2::new(-40.0, 0.0)), (0, 8, Vec2::ZERO), (0, 8, Vec2::new(40.0, 0.0))]);
     let mut events = Vec::new();
@@ -733,7 +733,7 @@ fn nova_a_merge_leaving_one_blob_scores_2000_and_seeds_12_of_its_value_or_half()
     }
     assert!(events.iter().any(|e| matches!(e, Event::Nova { value, bonus: 2000, .. } if *value == 16)));
     assert_eq!(g.score, BigUint::from(48 + 2000u32));
-    assert_eq!(g.field.blobs.len(), 12);
+    assert_eq!(g.field.blobs.len(), 12 * 3, "12 per group in play");
     assert!(g.field.blobs.iter().all(|b| b.value == 16 || b.value == 8));
 }
 
