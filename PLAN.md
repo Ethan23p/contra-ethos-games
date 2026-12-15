@@ -57,6 +57,7 @@ Why it's split this way:
 - [x] Config panel to Ethan's revised spec: cards read `Label  current (profile)`, the device default and "to ship" are separate marks, pinned cards in the widget are the full cards. Ethan's tuned values shipped as the dice defaults.
 - [x] Layout standard: `engine::Screen` anchors and units; the dice score band is anchored to the top in ems with the play area fitted below; the panel is sized in ems; the pinned widget is compact rows at the top for dice (`App::config_widget_top`).
 - [x] Phone check of the Phase 1 sandbox: tap, drag, hold, panel, Copy values. Ethan's tuned gravity (420) is now the sandbox default.
+- [x] Config cards never run past the panel: when a card's values leave its label less than 6 em, they take their own row (long choice names had pushed the whole panel off the left edge on phones). `Schema::steps` adds a notched slider for ordered choices, one notch per option. `snapshot_phone_panel` (ignored test) renders the open panel at phone size to `target/panel/phone.png`.
 
 ### 2. Dice Merge
 The discrete game comes first: it's the cheapest way to prove the spec → code → test loop.
@@ -199,3 +200,4 @@ None right now.
 | 2026-12-09 | The pool schedule reads the record peak itself, nova seeds' doublings included; Exclude runs after the record updates. Saves move to `blob4`; `blob3` and `blob2` load. | Ethan saw blobs of 64 excluded. Novas fed the peak without raising the earned level, so the pool's floor rose long before 4096. Counting every doubling makes each period start at the peak Ethan named. |
 | 2026-12-09 | Nova seeds get varied merge cooldowns (uniform up to 3 s); a cooling blob is in no neighborhood and joins no merge. Saves move to `blob5`; older saves load with no cooldowns. | Ethan saw a 40-seed nova collapse into one giant blob (the whole touching neighborhood merged at once, doubling per extra blob). He chose staggered cooldowns over changing the merge rule. In a probe, 40 seeds of 512/1024 went from 10 merges and a 33M blob to 26 merges topping out at 32k. |
 | 2026-12-13 | Shipped Ethan's tuning: 12 nova seeds per group, nova seeds wait up to 1 s, ramp over base 0.5. | Ethan's config tweak after playing the staggered cooldowns. |
+| 2026-12-15 | Ordered choices can be a notched slider (`Schema::steps`); unordered ones stay chips (`Schema::choice`). | Ethan asked for a notched slider for stepped choices such as the sand game's Density; chips of long names filled a phone screen. |

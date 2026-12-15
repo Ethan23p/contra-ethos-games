@@ -36,10 +36,27 @@ pub trait Tunable: Clone + Default + 'static {
 }
 
 pub enum Control<C> {
-    Float { get: fn(&mut C) -> &mut f32, min: f32, max: f32, step: f32 },
-    Int { get: fn(&mut C) -> &mut i32, min: i32, max: i32 },
-    Toggle { get: fn(&mut C) -> &mut bool },
-    Choice { get: fn(&mut C) -> &mut usize, options: &'static [&'static str] },
+    Float {
+        get: fn(&mut C) -> &mut f32,
+        min: f32,
+        max: f32,
+        step: f32,
+    },
+    Int {
+        get: fn(&mut C) -> &mut i32,
+        min: i32,
+        max: i32,
+    },
+    Toggle {
+        get: fn(&mut C) -> &mut bool,
+    },
+    /// One of a list of named options: a grid of chips, or with `notched`
+    /// a slider that snaps to one notch per option (for ordered steps).
+    Choice {
+        get: fn(&mut C) -> &mut usize,
+        options: &'static [&'static str],
+        notched: bool,
+    },
 }
 
 pub struct Field<C> {
@@ -70,7 +87,7 @@ impl<C> Field<C> {
             Control::Float { get, min, max, .. } => *get(c) = (v as f32).clamp(*min, *max),
             Control::Int { get, min, max } => *get(c) = (v.round() as i32).clamp(*min, *max),
             Control::Toggle { get } => *get(c) = v != 0.0,
-            Control::Choice { get, options } => *get(c) = (v.max(0.0) as usize).min(options.len() - 1),
+            Control::Choice { get, options, .. } => *get(c) = (v.max(0.0) as usize).min(options.len() - 1),
         }
     }
 
@@ -144,7 +161,19 @@ impl<C> Schema<C> {
         options: &'static [&'static str],
         get: fn(&mut C) -> &mut usize,
     ) -> &mut Self {
-        self.push(id, label, "", Control::Choice { get, options })
+        self.push(id, label, "", Control::Choice { get, options, notched: false })
+    }
+
+    /// A choice among ordered steps (sizes, levels), drawn as a notched
+    /// slider: one notch per option, the knob snapping to the nearest.
+    pub fn steps(
+        &mut self,
+        id: &'static str,
+        label: &'static str,
+        options: &'static [&'static str],
+        get: fn(&mut C) -> &mut usize,
+    ) -> &mut Self {
+        self.push(id, label, "", Control::Choice { get, options, notched: true })
     }
 
     fn push(&mut self, id: &'static str, label: &'static str, unit: &'static str, control: Control<C>) -> &mut Self {
@@ -529,9 +558,48 @@ fn card<C>(
         ui,
         |ui| {
             ui.set_width(ui.available_width());
+            let value = RichText::new(field.show(field.get(current))).color(accent());
+            // The selected profile's value in brackets; tap it to use it.
+            let theirs = profile.map(|(name, values)| {
+                let theirs = field.get(values);
+                let differs = (field.get(current) - theirs).abs() > 1e-4 * theirs.abs().max(1.0);
+                (name, theirs, differs)
+            });
+            let bracket = theirs.map(|(_, v, _)| RichText::new(format!("({})", field.show(v))).color(dim()));
+            // Drawn in the layout's direction: value, then bracket.
+            let mut values = |ui: &mut Ui, right_to_left: bool| {
+                let mut bracket_ui = |ui: &mut Ui| {
+                    if let (Some((name, v, differs)), Some(text)) = (theirs, bracket.clone()) {
+                        if differs {
+                            let tip = format!("The value in {name}. Tap to use it.");
+                            if ui.add(egui::Button::new(text).frame(false)).on_hover_text(tip).clicked() {
+                                field.set(current, v);
+                            }
+                        } else {
+                            ui.label(text).on_hover_text(format!("Same as {name}."));
+                        }
+                    }
+                };
+                if right_to_left {
+                    bracket_ui(ui);
+                    ui.label(value.clone());
+                } else {
+                    ui.label(value.clone());
+                    bracket_ui(ui);
+                }
+            };
+            // Label, values and pin share a row when the values leave the
+            // label room; otherwise the values take their own row under it, so
+            // nothing ever runs past the card's edge.
+            let gap = ui.spacing().item_spacing.x;
+            let needed = text_width(ui, &value)
+                + bracket.as_ref().map_or(0.0, |b| gap + text_width(ui, b))
+                + if pinned.is_some() { gap + ROW } else { 0.0 }
+                + gap
+                + LABEL_ROOM;
+            let one_row = needed <= ui.available_width();
             ui.horizontal(|ui| {
-                // Values first, from the right; the label takes what's left and
-                // truncates rather than running under them.
+                // From the right; the label takes what's left and truncates.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if let Some(pinned) = pinned
                         && pin_button(ui, *pinned).clicked()
@@ -539,32 +607,35 @@ fn card<C>(
                         *pinned = !*pinned;
                         out.pin_toggled = true;
                     }
-                    // The selected profile's value in brackets; tap it to use it.
-                    if let Some((name, values)) = profile {
-                        let theirs = field.get(values);
-                        let differs = (field.get(current) - theirs).abs() > 1e-4 * theirs.abs().max(1.0);
-                        let text = RichText::new(format!("({})", field.show(theirs))).color(dim());
-                        if differs {
-                            let tip = format!("The value in {name}. Tap to use it.");
-                            if ui.add(egui::Button::new(text).frame(false)).on_hover_text(tip).clicked() {
-                                field.set(current, theirs);
-                            }
-                        } else {
-                            ui.label(text).on_hover_text(format!("Same as {name}."));
-                        }
+                    if one_row {
+                        values(ui, true);
                     }
-                    ui.label(RichText::new(field.show(field.get(current))).color(accent()));
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(egui::Label::new(RichText::new(field.label).strong()).truncate())
                             .on_hover_text(field.label);
                     });
                 });
             });
+            if !one_row {
+                ui.horizontal_wrapped(|ui| values(ui, false));
+            }
             controls(ui, field, current);
         },
     );
     ui.add_space(4.0);
     out
+}
+
+/// The least width a card's label keeps beside its values before they move
+/// to their own row.
+const LABEL_ROOM: f32 = 6.0 * EM;
+
+/// How wide `text` lays out in one line of body text.
+fn text_width(ui: &Ui, text: &RichText) -> f32 {
+    egui::WidgetText::from(text.clone())
+        .into_galley(ui, Some(egui::TextWrapMode::Extend), f32::INFINITY, egui::TextStyle::Body)
+        .size()
+        .x
 }
 
 fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) {
@@ -610,7 +681,23 @@ fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) {
                 ui.selectable_value(v, true, "On");
             });
         }
-        Control::Choice { get, options } => {
+        Control::Choice { get, options, notched: true } => {
+            ui.horizontal(|ui| {
+                let v = get(current);
+                let last = options.len().saturating_sub(1);
+                if button(ui, "-") {
+                    *v = v.saturating_sub(1);
+                }
+                // "+" from the right, then the slider takes the room between.
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if button(ui, "+") {
+                        *v = (*v + 1).min(last);
+                    }
+                    notched(ui, v, last, ui.available_width().max(4.0 * EM));
+                });
+            });
+        }
+        Control::Choice { get, options, .. } => {
             ui.horizontal_wrapped(|ui| {
                 let v = get(current);
                 for (i, option) in options.iter().enumerate() {
@@ -619,6 +706,45 @@ fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) {
             });
         }
     }
+}
+
+/// A slider with a notch per step, 0 to `last`: tap or drag anywhere on it
+/// and the knob snaps to the nearest notch. Notches up to the knob are lit.
+fn notched(ui: &mut Ui, v: &mut usize, last: usize, width: f32) -> egui::Response {
+    let (rect, mut response) = ui.allocate_exact_size([width, ROW].into(), egui::Sense::click_and_drag());
+    let knob_r = 0.5 * EM;
+    let (left, right) = (rect.left() + knob_r, rect.right() - knob_r);
+    let at = |i: usize| if last == 0 { left } else { left + (right - left) * i as f32 / last as f32 };
+    if let Some(p) = response.interact_pointer_pos()
+        && last > 0
+    {
+        let t = ((p.x - left) / (right - left)).clamp(0.0, 1.0);
+        let i = (t * last as f32).round() as usize;
+        if i != *v {
+            *v = i;
+            response.mark_changed();
+        }
+    }
+    *v = (*v).min(last);
+
+    let p = ui.painter();
+    let y = rect.center().y;
+    let rail = ui.spacing().slider_rail_height;
+    let off = crate::palette::egui_color(crate::palette::role::LINE, 1.0);
+    p.rect_filled(egui::Rect::from_min_max([left, y - rail / 2.0].into(), [right, y + rail / 2.0].into()), rail, off);
+    p.rect_filled(
+        egui::Rect::from_min_max([left, y - rail / 2.0].into(), [at(*v), y + rail / 2.0].into()),
+        rail,
+        accent(),
+    );
+    for i in 0..=last {
+        let lit = i <= *v;
+        p.circle_filled([at(i), y].into(), 0.25 * EM, if lit { accent() } else { dim() });
+    }
+    let knob = if response.dragged() || response.hovered() { knob_r * 1.1 } else { knob_r };
+    p.circle_filled([at(*v), y].into(), knob, crate::palette::egui_color(crate::palette::role::TEXT, 1.0));
+    p.circle_filled([at(*v), y].into(), knob * 0.45, accent());
+    response
 }
 
 /// A thumbtack: filled when pinned.

@@ -210,29 +210,42 @@ impl Panel {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
     use crate::tune::{Schema, Tunable, Tuner};
     use crate::{Frame, Shapes};
     use egui::{Event, PointerButton, RawInput};
 
     #[derive(Clone, Default, PartialEq, Debug)]
-    struct Knobs {
+    pub(super) struct Knobs {
         a: f32,
         b: i32,
         c: bool,
+        d: usize,
+        pub e: usize,
     }
+
+    const DENSITY: &[&str] = &[
+        "30 × 30 nodes (900)",
+        "60 × 60 nodes (3,600)",
+        "90 × 90 nodes (8,100)",
+        "120 × 120 nodes (14,400)",
+        "240 × 240 nodes (57,600)",
+        "720 × 720 nodes (518,400)",
+    ];
 
     impl Tunable for Knobs {
         const KEY: &'static str = "panel-test";
         fn schema(s: &mut Schema<Self>) {
             s.float("a", "A", "", 0.0..=10.0, 0.5, |k| &mut k.a).int("b", "B", "", 0..=9, |k| &mut k.b);
             s.toggle("c", "C", |k| &mut k.c);
+            s.choice("d", "Density of the play field (rebuilds)", DENSITY, |k| &mut k.d);
+            s.steps("e", "Density as steps", DENSITY, |k| &mut k.e);
         }
     }
 
-    struct Game {
-        tuner: Tuner<Knobs>,
+    pub(super) struct Game {
+        pub tuner: Tuner<Knobs>,
     }
 
     impl App for Game {
@@ -260,7 +273,7 @@ mod tests {
             rig
         }
 
-        fn frame(&mut self, events: Vec<Event>) {
+        fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
             self.time += 1.0 / 60.0;
             let raw = RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(390.0, 800.0))),
@@ -271,6 +284,7 @@ mod tests {
             let (panel, game) = (&mut self.panel, &mut self.game);
             let mut out = self.ctx.run_ui(raw, |ui| panel.show(ui.ctx(), game));
             out.textures_delta.clear();
+            out
         }
 
         fn press(pos: Pos2, pressed: bool) -> Event {
@@ -357,5 +371,166 @@ mod tests {
         let at = rig.button();
         rig.tap(at);
         assert!(rig.panel.takes(Pos2::new(200.0, 300.0)), "open, the panel is modal");
+    }
+
+    #[test]
+    fn on_a_phone_the_open_panel_stays_on_screen() {
+        let mut rig = Rig::new();
+        // A choice far from the first, so its long value and the profile's differ.
+        rig.game.tuner.current.d = 0;
+        let at = rig.button();
+        rig.tap(at);
+        let out = rig.frame(vec![]);
+        for clipped in &out.shapes {
+            let r = clipped.shape.visual_bounding_rect();
+            if r.is_positive() {
+                assert!(r.left() >= -0.5 && r.right() <= 390.5, "drawn off screen: {r:?}");
+            }
+        }
+    }
+}
+
+/// Renders the open panel as a phone shows it, to look at:
+/// `cargo test -p engine --lib snapshot_phone_panel -- --ignored` writes
+/// `target/panel/phone.png`.
+#[cfg(all(test, not(target_arch = "wasm32")))]
+mod snapshot {
+    use super::tests::Game;
+    use super::*;
+    use crate::tune::Tuner;
+    use egui::{Event, RawInput};
+    use std::sync::Arc;
+
+    #[test]
+    #[ignore]
+    fn snapshot_phone_panel() {
+        let (w, h, ppp) = (390.0, 844.0, 2.0);
+        let ctx = Context::default();
+        let mut fonts = egui::FontDefinitions::empty();
+        fonts.font_data.insert("game".into(), Arc::new(egui::FontData::from_static(crate::text::FONT_BYTES)));
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.insert(family, vec!["game".into()]);
+        }
+        ctx.set_fonts(fonts);
+        Panel::style(&ctx);
+        let (mut panel, mut game) = (Panel::unsaved(), Game { tuner: Tuner::unsaved() });
+        let mut time = 0.0;
+        let mut run = |events: Vec<Event>, panel: &mut Panel, game: &mut Game| {
+            time += 1.0 / 60.0;
+            let mut raw = RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+                time: Some(time),
+                events,
+                ..Default::default()
+            };
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+            ctx.run_ui(raw, |ui| panel.show(ui.ctx(), game))
+        };
+        let mut textures = Vec::new();
+        for _ in 0..3 {
+            textures.push(run(vec![], &mut panel, &mut game).textures_delta);
+        }
+        panel.open = true;
+        game.tuner.current.e = 3;
+        for _ in 0..3 {
+            textures.push(run(vec![Event::PointerGone], &mut panel, &mut game).textures_delta);
+        }
+        // SCROLL=points scrolls the field down first.
+        let scroll: f32 = std::env::var("SCROLL").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+        if scroll > 0.0 {
+            let at = Pos2::new(w * 0.5, h * 0.3);
+            let wheel = Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, -scroll),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: Default::default(),
+            };
+            textures.push(run(vec![Event::PointerMoved(at), wheel], &mut panel, &mut game).textures_delta);
+            for _ in 0..30 {
+                textures.push(run(vec![], &mut panel, &mut game).textures_delta);
+            }
+        }
+        let mut out = run(vec![], &mut panel, &mut game);
+        textures.push(std::mem::take(&mut out.textures_delta));
+
+        let instance = wgpu::Instance::default();
+        let (_adapter, device, queue) = pollster::block_on(crate::gpu::request_device(&instance, None));
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let mut renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
+        for mut delta in textures {
+            for (id, ds) in &delta.set {
+                for d in ds {
+                    renderer.update_texture(&device, &queue, *id, d);
+                }
+            }
+            delta.clear();
+        }
+        let (pw, ph) = ((w * ppp) as u32, (h * ppp) as u32);
+        let texture = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&Default::default());
+        let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
+        let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [pw, ph], pixels_per_point: out.pixels_per_point };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        renderer.update_buffers(&device, &queue, &mut encoder, &jobs, &screen);
+        {
+            let mut pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: None,
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view,
+                        resolve_target: None,
+                        depth_slice: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.1, g: 0.12, b: 0.16, a: 1.0 }),
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    ..Default::default()
+                })
+                .forget_lifetime();
+            renderer.render(&mut pass, &jobs, &screen);
+        }
+        let row = pw * 4;
+        let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: (padded * ph) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded),
+                    rows_per_image: Some(ph),
+                },
+            },
+            wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+        );
+        queue.submit([encoder.finish()]);
+        let slice = buffer.slice(..);
+        slice.map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+        let data = slice.get_mapped_range().expect("mapped");
+        let mut pixels = Vec::with_capacity((row * ph) as usize);
+        for y in 0..ph as usize {
+            pixels.extend_from_slice(&data[y * padded as usize..y * padded as usize + row as usize]);
+        }
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/panel");
+        std::fs::create_dir_all(&dir).unwrap();
+        image::RgbaImage::from_raw(pw, ph, pixels).unwrap().save(dir.join("phone.png")).unwrap();
     }
 }
