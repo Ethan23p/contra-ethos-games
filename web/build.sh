@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds every web app into target/site/, the folder GitHub Pages serves at
-# play.contra-ethos.com. Each app lands in its own subfolder: /sandbox/, /dice/, /blob/, /palette/.
+# play.contra-ethos.com. The game select screen (apps/home) is the site's root; every
+# other app lands in its own subfolder: /sandbox/, /dice/, /blob/, /palette/.
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -26,5 +27,8 @@ for app in dice blob; do
     exit 1
   fi
 done
-cp "$root/web/index.html" "$root/web/CNAME" "$out/"
+# Trunk empties its --dist folder, so the root app builds beside the site and is copied in.
+(cd "$root/apps/home" && MSYS_NO_PATHCONV=1 trunk build --release --public-url "/" --dist "../../target/site-home")
+cp -r "$root/target/site-home/." "$out/"
+cp "$root/web/CNAME" "$out/"
 echo "site built in $out"
