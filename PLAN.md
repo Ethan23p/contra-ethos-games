@@ -120,7 +120,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 
 ## Next
 
-- [ ] Halftone (comic print) background for the game select screen, in Chasm (Ethan, 2026-12-20).
+- [ ] Ethan's look at the select screen's halftone on his phone; its tunables show in the config panel with Dev mode on.
 - [ ] Palette system: step 4b, tune Chasm on Ethan's phone (pins from the panel go into `palettes/chasm.tags`). Then step 5: record the palette system in both spec docs and leave falling-entropy-engine a written scaffold.
 - [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
 - [ ] Check the loading screen and the no-WebGPU message on screen; neither has been seen yet.
@@ -203,3 +203,4 @@ None right now.
 | 2026-12-13 | Shipped Ethan's tuning: 12 nova seeds per group, nova seeds wait up to 1 s, ramp over base 0.5. | Ethan's config tweak after playing the staggered cooldowns. |
 | 2026-12-15 | Ordered choices can be a notched slider (`Schema::steps`); unordered ones stay chips (`Schema::choice`). | Ethan asked for a notched slider for stepped choices such as the sand game's Density; chips of long names filled a phone screen. |
 | 2026-12-20 | The site's root is an engine app (`apps/home`), the game select screen: "contra-ethos games" top left, the two titles stacked, tap to open. It replaces `web/index.html`; the sandbox and the gallery stay at their URLs, unlinked. | Ethan asked for a simple select screen built in the engine. Everything on it comes from Chasm roles. |
+| 2026-12-20 | The select screen's background is a halftone: two dot screens (magenta `danger` at 45°, cyan `accent` at 15°) whose dot area follows a tone field, clear in the top left and heavy in the bottom right, with slow drifting swells. Drawn as instanced circles; every knob in the config panel (shown with the games' Dev mode on). | Ethan asked for a simple but compelling comic-print background in Chasm. |

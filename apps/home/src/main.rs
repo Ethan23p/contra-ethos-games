@@ -1,12 +1,15 @@
 //! The game select screen at the root of play.contra-ethos.com: the site's name
 //! in the top left, then each game's title on its own line. Tapping a title
-//! opens that game.
+//! opens that game. Behind them, a halftone ([`halftone`]).
 //!
 //! Native: `cargo run -p home`, or `cargo run -p home -- --snapshot out.png`.
 
+mod halftone;
+
 use engine::glam::Vec2;
 use engine::palette::{self, role};
-use engine::{Anchor, App, Frame, Input, Phase, Screen, Shapes, View};
+use engine::{Anchor, App, Frame, Input, Phase, Screen, Shapes, Tuner, View};
+use halftone::Halftone;
 
 /// The site's palette.
 const PALETTE: &str = "chasm";
@@ -35,8 +38,10 @@ impl Line {
     }
 }
 
-#[derive(Default)]
 struct Home {
+    tuner: Tuner<Halftone>,
+    /// Whether the config panel's button shows: the games' Dev mode, per device.
+    dev: bool,
     /// Where each title sits, from the last frame.
     lines: Vec<Line>,
     /// The title under a pressed pointer.
@@ -44,6 +49,10 @@ struct Home {
 }
 
 impl Home {
+    fn new(tuner: Tuner<Halftone>, dev: bool) -> Self {
+        Self { tuner, dev, lines: Vec::new(), pressed: None }
+    }
+
     fn hit(&self, p: Vec2) -> Option<usize> {
         self.lines.iter().position(|l| l.contains(p))
     }
@@ -88,6 +97,7 @@ impl App for Home {
         let screen = f.screen();
         s.clear = palette::color(role::BACKGROUND);
         s.view = View::PIXELS;
+        self.tuner.current.draw(s, screen, f.time);
 
         let heading = "contra-ethos games";
         let size = screen.em(HEADING);
@@ -103,6 +113,14 @@ impl App for Home {
         }
         self.lines = lines;
     }
+
+    fn config(&mut self) -> Option<&mut dyn engine::tune::Config> {
+        Some(&mut self.tuner)
+    }
+
+    fn overlay(&self) -> bool {
+        self.dev
+    }
 }
 
 fn main() {
@@ -112,10 +130,18 @@ fn main() {
         let args: Vec<String> = std::env::args().collect();
         if let Some(i) = args.iter().position(|a| a == "--snapshot") {
             let path = args.get(i + 1).map_or("snapshot.png", String::as_str);
-            engine::headless::snapshot_strip(&mut Home::default(), 390, 844, &[0.0], path.as_ref());
+            // `--size 1280x720` for a desktop window; a phone by default.
+            let size = args.iter().position(|a| a == "--size").and_then(|i| args.get(i + 1));
+            let (w, h) = size
+                .and_then(|s| s.split_once('x'))
+                .map_or((390, 844), |(w, h)| (w.parse().unwrap_or(390), h.parse().unwrap_or(844)));
+            let mut app = Home::new(Tuner::unsaved(), false);
+            engine::headless::snapshot_strip(&mut app, w, h, &[0.0, 4.0], path.as_ref());
             println!("wrote {path}");
             return;
         }
     }
-    engine::run(Home::default());
+    // Dev mode is switched in either game's menu and shared through this key.
+    let dev = engine::tune::storage::load("dev-mode").is_some_and(|s| s.trim() == "on");
+    engine::run(Home::new(Tuner::new(), dev));
 }
