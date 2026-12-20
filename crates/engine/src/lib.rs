@@ -32,3 +32,14 @@ pub use screen::{Anchor, EM, Screen};
 pub use shapes::{Shapes, Styled, View, rgb, rgba};
 pub use tune::{Schema, Tunable, Tuner};
 pub use {egui, glam, wgpu};
+
+/// Leaves the app for `url` (relative to the page): in the browser the tab goes
+/// there; natively there's nowhere to go, so it's logged.
+pub fn open(url: &str) {
+    #[cfg(target_arch = "wasm32")]
+    if let Some(window) = web_sys::window() {
+        let _ = window.location().set_href(url);
+    }
+    #[cfg(not(target_arch = "wasm32"))]
+    log::info!("open {url}");
+}
