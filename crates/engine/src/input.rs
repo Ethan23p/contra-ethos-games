@@ -39,6 +39,8 @@ pub enum Input {
     /// A secondary press (the right mouse button) where it went down: a cancel or
     /// context action. Touch has none; apps give touch its own way.
     Secondary(Vec2),
+    /// The mouse left the window, so nothing is hovered any more.
+    Leave,
 }
 
 /// Gesture thresholds. Apps return these from [`crate::App::gestures`], so they

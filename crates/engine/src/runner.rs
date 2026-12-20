@@ -358,6 +358,10 @@ impl<A: App> ApplicationHandler<Graphics> for Runner<A> {
                 let pos = self.mouse;
                 self.pointer(Pointer { id: 0, phase: Phase::Move, pos });
             }
+            WindowEvent::CursorLeft { .. } => {
+                let frame = self.frame_info(0.0);
+                self.app.input(Input::Leave, &frame);
+            }
             WindowEvent::MouseInput { state, button: MouseButton::Left, .. } => {
                 let down = state == ElementState::Pressed;
                 if down != self.mouse_down {

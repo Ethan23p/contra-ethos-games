@@ -26,6 +26,15 @@ const TITLE: f32 = 3.0;
 /// The gap between titles, as a share of their size.
 const GAP: f32 = 0.6;
 
+/// How quickly a title eases into and out of its hover look, in seconds.
+const HOVER_TIME: f32 = 0.06;
+/// How far a hovered title moves right, in ems.
+const HOVER_SHIFT: f32 = 0.5;
+
+fn mix(a: [f32; 4], b: [f32; 4], k: f32) -> [f32; 4] {
+    std::array::from_fn(|i| a[i] + (b[i] - a[i]) * k)
+}
+
 /// A title's line on screen, in pixels.
 struct Line {
     center: Vec2,
@@ -46,11 +55,15 @@ struct Home {
     lines: Vec<Line>,
     /// The title under a pressed pointer.
     pressed: Option<usize>,
+    /// The title under the mouse, while it isn't pressed.
+    hovered: Option<usize>,
+    /// How far each title has eased into its hover look, 0 to 1.
+    hover: [f32; GAMES.len()],
 }
 
 impl Home {
     fn new(tuner: Tuner<Halftone>, dev: bool) -> Self {
-        Self { tuner, dev, lines: Vec::new(), pressed: None }
+        Self { tuner, dev, lines: Vec::new(), pressed: None, hovered: None, hover: [0.0; GAMES.len()] }
     }
 
     fn hit(&self, p: Vec2) -> Option<usize> {
@@ -81,9 +94,12 @@ impl App for Home {
         match input {
             Input::Pointer(p) => match p.phase {
                 Phase::Down => self.pressed = self.hit(p.pos),
+                // Only the mouse hovers; a finger's moves are part of a press.
+                Phase::Move if p.id == 0 => self.hovered = self.hit(p.pos),
                 Phase::Move => {}
                 _ => self.pressed = None,
             },
+            Input::Leave => self.hovered = None,
             Input::Tap(p) => {
                 if let Some(i) = self.hit(p) {
                     engine::open(GAMES[i].1);
@@ -108,8 +124,18 @@ impl App for Home {
 
         let (size, lines) = Self::layout(screen, s);
         for (i, line) in lines.iter().enumerate() {
-            let role = if self.pressed == Some(i) { role::GOLD } else { role::TEXT };
-            s.text(line.center, size, GAMES[i].0, palette::color(role));
+            // Hovered, a title eases a little to the right and into the accent; pressed, it turns gold.
+            let target = if self.hovered == Some(i) || self.pressed == Some(i) { 1.0 } else { 0.0 };
+            let h = &mut self.hover[i];
+            *h += (target - *h) * (1.0 - (-f.dt / HOVER_TIME).exp());
+            let k = *h * *h * (3.0 - 2.0 * *h);
+            let color = if self.pressed == Some(i) {
+                palette::color(role::GOLD)
+            } else {
+                mix(palette::color(role::TEXT), palette::color(role::ACCENT), k)
+            };
+            let center = line.center + Vec2::new(screen.em(HOVER_SHIFT) * k, 0.0);
+            s.text(center, size, GAMES[i].0, color);
         }
         self.lines = lines;
     }
@@ -136,6 +162,8 @@ fn main() {
                 .and_then(|s| s.split_once('x'))
                 .map_or((390, 844), |(w, h)| (w.parse().unwrap_or(390), h.parse().unwrap_or(844)));
             let mut app = Home::new(Tuner::unsaved(), false);
+            // The first frame has had no time to ease in; the second shows Dice Merge hovered.
+            app.hovered = Some(0);
             engine::headless::snapshot_strip(&mut app, w, h, &[0.0, 4.0], path.as_ref());
             println!("wrote {path}");
             return;
