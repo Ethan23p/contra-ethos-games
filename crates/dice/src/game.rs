@@ -173,11 +173,15 @@ impl Game {
         Ok(Turn { steps, score: self.score - start_score })
     }
 
-    /// Spawn, with a mature draw lifted to the board's average value.
+    /// Spawn, climbing with the board's largest value.
     fn spawn(&mut self) -> Cluster {
-        let (sum, n) = self.board.dice().fold((0, 0), |(sum, n), (_, d)| (sum + d.value, n + 1));
-        let average = if n > 0 { (sum as f64 / n as f64).round() as usize } else { 1 };
-        cluster::spawn(&self.rules, &mut self.rng, average - 1)
+        let top = self.top();
+        cluster::spawn(&self.rules, &mut self.rng, top)
+    }
+
+    /// The board's largest value, or 1 on an empty board.
+    fn top(&self) -> u32 {
+        self.board.dice().map(|(_, d)| d.value).max().unwrap_or(1)
     }
 
     /// Writes the dice furthest from the anchor first and the anchor last, one
@@ -275,7 +279,8 @@ impl Game {
             let fresh = fresh.unwrap_or_else(|| {
                 // A single die fits any empty cell.
                 let rules = Rules { size_weights: [1.0, 0.0, 0.0], ..self.rules.clone() };
-                cluster::spawn(&rules, &mut self.rng, 0)
+                let top = self.top();
+                cluster::spawn(&rules, &mut self.rng, top)
             });
             self.slots[index] = fresh.clone();
             replaced.push((index, fresh));

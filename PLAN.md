@@ -95,7 +95,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [x] In-game menu with New game two taps away, separate from the config panel, pausing the game while open (`engine::Menu`). Ships with persistent state, since a saved game needs a way out.
 - [x] Both games reachable from the contra-ethos.com home page, through their project pages' Play links; they stay at play.contra-ethos.com.
 - [x] Dev mode: a switch in the in-game menu that shows or hides the config overlay (`Menu::dev`, `App::overlay`).
-- [x] Openings that teach (`Game::new` in both rules crates), Dice's mature draw (`Rules::mature`), Blob's group novas, difficulty levers and Exclude toggle, and a bot for each game (`--example bot`).
+- [x] Openings that teach (`Game::new` in both rules crates), Dice's board-relative spawn law (`Rules::exponent`, `Rules::headroom`; it replaced the mature draw on 2026-12-20), Blob's group novas, difficulty levers and Exclude toggle, and a bot for each game (`--example bot`).
 
 ### 5. Shared UI (later sessions)
 - [ ] Design pass: menus, settings, tuning, game switching, one visual language.
@@ -201,3 +201,4 @@ None right now.
 | 2026-12-09 | Nova seeds get varied merge cooldowns (uniform up to 3 s); a cooling blob is in no neighborhood and joins no merge. Saves move to `blob5`; older saves load with no cooldowns. | Ethan saw a 40-seed nova collapse into one giant blob (the whole touching neighborhood merged at once, doubling per extra blob). He chose staggered cooldowns over changing the merge rule. In a probe, 40 seeds of 512/1024 went from 10 merges and a 33M blob to 26 merges topping out at 32k. |
 | 2026-12-13 | Shipped Ethan's tuning: 12 nova seeds per group, nova seeds wait up to 1 s, ramp over base 0.5. | Ethan's config tweak after playing the staggered cooldowns. |
 | 2026-12-15 | Ordered choices can be a notched slider (`Schema::steps`); unordered ones stay chips (`Schema::choice`). | Ethan asked for a notched slider for stepped choices such as the sand game's Density; chips of long names filled a phone screen. |
+| 2026-12-20 | Dice spawn values follow a power law in mass, P(v) ∝ mass(v)^(−α) with α = 1, for v from 1 up to the board's largest value less a headroom (0). It replaces exp(−mass / T), the mature draw and the fixed highest value. | Ethan: the 20% mature draw spawned values above anything on the board. Capping at the board's top means spawns never outrun it, and at α = 1 each value up to the top brings equal mass on average, so supply climbs with the board on its own. |

@@ -13,7 +13,7 @@ mod game;
 mod rng;
 
 pub use board::{Board, Die, Dir, Move, Pos};
-pub use cluster::{Cluster, size_weights, value_weights};
+pub use cluster::{Cluster, ceiling, size_weights, value_weights};
 pub use game::{Game, Merge, PlaceError, Step, Turn};
 
 /// A way to play: a preset of the board's shape, gravity and the largest
@@ -74,13 +74,12 @@ pub struct Rules {
     /// Spawn distribution: the largest cluster drawn (1 to 3). Larger sizes'
     /// weights are dropped.
     pub largest: usize,
-    /// Spawn distribution: T in P(v) ∝ exp(−mass(v) / T).
-    pub temperature: f64,
-    /// Spawn distribution: the highest value spawned.
-    pub max_value: u32,
-    /// Spawn distribution: the share of clusters whose values start from the
-    /// board's average instead of from 1.
-    pub mature: f64,
+    /// Spawn distribution: α in P(v) ∝ mass(v)^(−α). Lower lets high values
+    /// through more often; at 1 each value brings the same mass on average.
+    pub exponent: f64,
+    /// Spawn distribution: how far below the board's largest value spawns stop.
+    /// 0 lets a spawn match the largest die but never pass it.
+    pub headroom: u32,
     /// Spawn distribution, variety: no value repeats within a cluster.
     pub no_repeat: bool,
     /// Spawn distribution, variety: a 3-cell cluster holds exactly one pair.
@@ -104,9 +103,8 @@ impl Default for Rules {
             gravity: None,
             size_weights: [40.0, 35.0, 25.0],
             largest: 3,
-            temperature: 2.0,
-            max_value: 8,
-            mature: 0.2,
+            exponent: 1.0,
+            headroom: 0,
             no_repeat: true,
             one_pair: true,
             slots: 2,

@@ -57,12 +57,12 @@ impl Cluster {
 }
 
 /// Spawn: draw a size, a shape of that size, and a value for each cell.
-/// `shift` is how far a mature draw lifts the values.
-pub(crate) fn spawn(rules: &Rules, rng: &mut Rng, shift: usize) -> Cluster {
+/// `top` is the board's largest value, which the values climb with.
+pub(crate) fn spawn(rules: &Rules, rng: &mut Rng, top: u32) -> Cluster {
     let size = rng.weighted(&size_weights(rules)) + 1;
     let shapes = SHAPES[size - 1];
     let shape = shapes[rng.below(shapes.len())];
-    let values = roll_values(rules, rng, size, shift);
+    let values = roll_values(rules, rng, size, top);
     let mut cluster = Cluster { cells: shape.iter().zip(values).map(|(&(x, y), v)| (Pos::new(x, y), v)).collect() };
     for _ in 0..rng.below(4) {
         cluster = cluster.rotated();
@@ -78,20 +78,21 @@ pub fn size_weights(rules: &Rules) -> [f64; 3] {
     if w.iter().all(|&w| w <= 0.0) { [1.0, 0.0, 0.0] } else { w }
 }
 
-/// The spawn distribution, P(v) ∝ exp(−mass(v) / T) for v in 1..=max_value,
-/// as weights indexed by v − 1.
-pub fn value_weights(rules: &Rules) -> Vec<f64> {
-    (1..=rules.max_value).map(|v| (-rules.mass(v) / rules.temperature).exp()).collect()
+/// The highest value spawned on a board whose largest value is `top`: the top
+/// less the headroom, and never below 2, so the variety rules can hold.
+pub fn ceiling(rules: &Rules, top: u32) -> u32 {
+    top.saturating_sub(rules.headroom).max(2)
 }
 
-fn roll_values(rules: &Rules, rng: &mut Rng, size: usize, shift: usize) -> Vec<u32> {
-    let mut weights = value_weights(rules);
-    if rng.unit() < rules.mature {
-        // The same law, starting from the shift instead of from 1.
-        let shift = shift.min(weights.len().saturating_sub(1));
-        weights.rotate_right(shift);
-        weights[..shift].fill(0.0);
-    }
+/// The spawn distribution, a power law in mass: P(v) ∝ mass(v)^(−α) for v in
+/// 1..=ceiling, as weights indexed by v − 1. At α = 1 every value up to the
+/// ceiling brings the same mass on average, so supply climbs with the board.
+pub fn value_weights(rules: &Rules, top: u32) -> Vec<f64> {
+    (1..=ceiling(rules, top)).map(|v| rules.mass(v).powf(-rules.exponent)).collect()
+}
+
+fn roll_values(rules: &Rules, rng: &mut Rng, size: usize, top: u32) -> Vec<u32> {
+    let weights = value_weights(rules, top);
     let roll_except = |rng: &mut Rng, except: &[u32]| {
         let w: Vec<f64> =
             weights.iter().enumerate().map(|(i, &w)| if except.contains(&(i as u32 + 1)) { 0.0 } else { w }).collect();
