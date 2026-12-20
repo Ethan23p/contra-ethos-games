@@ -1,0 +1,9 @@
+[package]
+name = "home"
+description = "The game select screen at the root of play.contra-ethos.com."
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[dependencies]
+engine.workspace = true

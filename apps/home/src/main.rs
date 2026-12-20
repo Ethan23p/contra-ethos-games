@@ -1,0 +1,121 @@
+//! The game select screen at the root of play.contra-ethos.com: the site's name
+//! in the top left, then each game's title on its own line. Tapping a title
+//! opens that game.
+//!
+//! Native: `cargo run -p home`, or `cargo run -p home -- --snapshot out.png`.
+
+use engine::glam::Vec2;
+use engine::palette::{self, role};
+use engine::{Anchor, App, Frame, Input, Phase, Screen, Shapes, View};
+
+/// The site's palette.
+const PALETTE: &str = "chasm";
+
+/// Each game's title and where it's served, relative to the site root.
+const GAMES: [(&str, &str); 2] = [("Dice Merge", "dice/"), ("Blob Merge", "blob/")];
+
+/// The margin from the screen's edges, in ems.
+const MARGIN: f32 = 1.5;
+/// The site name's size, in ems.
+const HEADING: f32 = 1.25;
+/// A title's size at most, in ems; it shrinks to fit a narrow screen.
+const TITLE: f32 = 3.0;
+/// The gap between titles, as a share of their size.
+const GAP: f32 = 0.6;
+
+/// A title's line on screen, in pixels.
+struct Line {
+    center: Vec2,
+    size: Vec2,
+}
+
+impl Line {
+    fn contains(&self, p: Vec2) -> bool {
+        ((p - self.center).abs() - self.size * 0.5).max_element() <= 0.0
+    }
+}
+
+#[derive(Default)]
+struct Home {
+    /// Where each title sits, from the last frame.
+    lines: Vec<Line>,
+    /// The title under a pressed pointer.
+    pressed: Option<usize>,
+}
+
+impl Home {
+    fn hit(&self, p: Vec2) -> Option<usize> {
+        self.lines.iter().position(|l| l.contains(p))
+    }
+
+    fn layout(screen: Screen, s: &Shapes) -> (f32, Vec<Line>) {
+        let left = screen.em(MARGIN);
+        let widest = GAMES.iter().map(|(t, _)| s.text_width(1.0, t)).fold(0.0, f32::max);
+        let size = screen.em(TITLE).min((screen.size.x - 2.0 * left) / widest);
+        let step = size * (1.0 + GAP);
+        let first = screen.at(Anchor::CENTER, Vec2::ZERO).y - step * (GAMES.len() - 1) as f32 * 0.5;
+        let lines = GAMES
+            .iter()
+            .enumerate()
+            .map(|(i, (title, _))| {
+                let w = s.text_width(size, title);
+                // The touch target is the whole line's height, gap included.
+                Line { center: Vec2::new(left + w * 0.5, first + step * i as f32), size: Vec2::new(w, step) }
+            })
+            .collect();
+        (size, lines)
+    }
+}
+
+impl App for Home {
+    fn input(&mut self, input: Input, _: &Frame) {
+        match input {
+            Input::Pointer(p) => match p.phase {
+                Phase::Down => self.pressed = self.hit(p.pos),
+                Phase::Move => {}
+                _ => self.pressed = None,
+            },
+            Input::Tap(p) => {
+                if let Some(i) = self.hit(p) {
+                    engine::open(GAMES[i].1);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn frame(&mut self, f: &Frame, s: &mut Shapes) {
+        let screen = f.screen();
+        s.clear = palette::color(role::BACKGROUND);
+        s.view = View::PIXELS;
+
+        let heading = "contra-ethos games";
+        let size = screen.em(HEADING);
+        let margin = screen.em(MARGIN);
+        let top_left = screen.at(Anchor::TOP_LEFT, Vec2::splat(margin));
+        let center = top_left + Vec2::new(s.text_width(size, heading) * 0.5, size * 0.5);
+        s.text(center, size, heading, palette::color(role::DIM));
+
+        let (size, lines) = Self::layout(screen, s);
+        for (i, line) in lines.iter().enumerate() {
+            let role = if self.pressed == Some(i) { role::GOLD } else { role::TEXT };
+            s.text(line.center, size, GAMES[i].0, palette::color(role));
+        }
+        self.lines = lines;
+    }
+}
+
+fn main() {
+    palette::use_palette(PALETTE);
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        let args: Vec<String> = std::env::args().collect();
+        if let Some(i) = args.iter().position(|a| a == "--snapshot") {
+            let path = args.get(i + 1).map_or("snapshot.png", String::as_str);
+            engine::headless::snapshot_strip(&mut Home::default(), 390, 844, &[0.0], path.as_ref());
+            println!("wrote {path}");
+            return;
+        }
+    }
+    engine::run(Home::default());
+}
