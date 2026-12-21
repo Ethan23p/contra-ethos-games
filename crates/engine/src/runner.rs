@@ -302,14 +302,6 @@ impl<A: App> ApplicationHandler<Graphics> for Runner<A> {
 
     fn user_event(&mut self, _: &ActiveEventLoop, graphics: Graphics) {
         let ctx = egui::Context::default();
-        // The panel uses our game font instead of egui's bundled ones, which
-        // would add about 2 MB to every web build.
-        let mut fonts = egui::FontDefinitions::empty();
-        fonts.font_data.insert("game".into(), Arc::new(egui::FontData::from_static(crate::text::FONT_BYTES)));
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts.families.insert(family, vec!["game".into()]);
-        }
-        ctx.set_fonts(fonts);
         Panel::style(&ctx);
         let state = egui_winit::State::new(
             ctx.clone(),

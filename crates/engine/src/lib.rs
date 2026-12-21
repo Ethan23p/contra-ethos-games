@@ -18,6 +18,7 @@ mod panel;
 mod runner;
 mod screen;
 mod shapes;
+mod slider;
 mod text;
 pub mod tune;
 

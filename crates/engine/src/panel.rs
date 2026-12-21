@@ -69,11 +69,21 @@ impl Panel {
         }
     }
 
-    /// Larger touch targets and text than egui's desktop defaults.
+    /// The game's font, and larger touch targets and text than egui's desktop
+    /// defaults. egui's own fonts would add about 2 MB to every web build.
     pub fn style(ctx: &Context) {
+        let mut fonts = egui::FontDefinitions::empty();
+        let game = egui::FontData::from_static(crate::text::FONT_BYTES);
+        fonts.font_data.insert("game".into(), std::sync::Arc::new(game));
+        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
+            fonts.families.insert(family, vec!["game".into()]);
+        }
+        ctx.set_fonts(fonts);
         ctx.all_styles_mut(|style| {
             use egui::{FontId, TextStyle};
             style.visuals = egui::Visuals::dark();
+            // Text that can be selected would take the taps meant for its card.
+            style.interaction.selectable_labels = false;
             style.spacing.interact_size.y = 1.875 * EM;
             style.spacing.button_padding = vec2(10.0, 6.0);
             style.spacing.item_spacing = vec2(8.0, 6.0);
@@ -421,6 +431,67 @@ pub(super) mod tests {
         assert!(phone.takes(Pos2::new(5.0, 5.0)), "on a phone it's the whole width");
     }
 
+    /// The first card's slider, in the phone rig: its middle, and its "+".
+    const TRACK: Pos2 = Pos2::new(195.0, 103.0);
+    const PLUS: Pos2 = Pos2::new(355.0, 103.0);
+
+    /// Drags from `from` to `to` over ten frames.
+    fn drag(rig: &mut Rig, from: Pos2, to: Pos2) {
+        rig.frame(vec![Event::PointerMoved(from), Rig::press(from, true)]);
+        for i in 1..=10 {
+            rig.frame(vec![Event::PointerMoved(from + (to - from) * (i as f32 / 10.0))]);
+        }
+        rig.frame(vec![Rig::press(to, false), Event::PointerGone]);
+        rig.frame(vec![]);
+    }
+
+    #[test]
+    fn a_slider_sets_only_once_its_card_is_selected() {
+        let mut rig = Rig::new();
+        let at = rig.button();
+        rig.tap(at);
+        drag(&mut rig, TRACK, TRACK + vec2(80.0, 0.0));
+        rig.tap(PLUS);
+        assert_eq!(rig.game.tuner.current.a, 0.0, "the drag and the tap only met an unselected card");
+        // That tap selected it.
+        drag(&mut rig, TRACK, TRACK + vec2(80.0, 0.0));
+        let a = rig.game.tuner.current.a;
+        assert!(a > 5.0, "{a}");
+        rig.tap(PLUS);
+        assert_eq!(rig.game.tuner.current.a, a + 0.5, "one step");
+    }
+
+    #[test]
+    fn tapping_a_cards_label_selects_it() {
+        let mut rig = Rig::new();
+        let at = rig.button();
+        rig.tap(at);
+        rig.frame(vec![]);
+        rig.tap(Pos2::new(24.0, 67.0));
+        rig.tap(PLUS);
+        assert_eq!(rig.game.tuner.current.a, 0.5);
+    }
+
+    #[test]
+    fn holding_plus_repeats() {
+        let mut rig = Rig::new();
+        let at = rig.button();
+        rig.tap(at);
+        // egui measures a new panel for a frame before it answers.
+        rig.frame(vec![]);
+        rig.frame(vec![]);
+        rig.tap(PLUS);
+        rig.frame(vec![Event::PointerMoved(PLUS), Rig::press(PLUS, true)]);
+        for _ in 0..60 {
+            rig.frame(vec![]);
+        }
+        rig.frame(vec![Rig::press(PLUS, false), Event::PointerGone]);
+        let a = rig.game.tuner.current.a;
+        assert!((3.0..=6.0).contains(&a), "{a} after a second");
+        rig.frame(vec![]);
+        assert_eq!(rig.game.tuner.current.a, a, "letting go stops it");
+    }
+
     #[test]
     fn drawing_the_panel_edits_nothing() {
         let mut rig = Rig::new();
@@ -460,7 +531,6 @@ mod snapshot {
     use super::*;
     use crate::tune::Tuner;
     use egui::{Event, RawInput};
-    use std::sync::Arc;
 
     #[test]
     #[ignore]
@@ -470,12 +540,6 @@ mod snapshot {
         let (w, h) = size.split_once('x').expect("SIZE=WxH");
         let (w, h, ppp): (f32, f32, f32) = (w.parse().unwrap(), h.parse().unwrap(), 2.0);
         let ctx = Context::default();
-        let mut fonts = egui::FontDefinitions::empty();
-        fonts.font_data.insert("game".into(), Arc::new(egui::FontData::from_static(crate::text::FONT_BYTES)));
-        for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-            fonts.families.insert(family, vec!["game".into()]);
-        }
-        ctx.set_fonts(fonts);
         Panel::style(&ctx);
         let (mut panel, mut game) = (Panel::unsaved(), Game { tuner: Tuner::unsaved() });
         let mut time = 0.0;
@@ -499,6 +563,20 @@ mod snapshot {
         // Long enough for the panel to fade in.
         for _ in 0..30 {
             textures.push(run(vec![Event::PointerGone], &mut panel, &mut game).textures_delta);
+        }
+        // TAP=x,y taps there, to select a card.
+        if let Some((x, y)) = std::env::var("TAP").ok().as_deref().and_then(|s| s.split_once(',')) {
+            let pos = Pos2::new(x.parse().unwrap(), y.parse().unwrap());
+            let press = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: Default::default(),
+            };
+            for events in [vec![Event::PointerMoved(pos), press(true)], vec![press(false), Event::PointerGone], vec![]]
+            {
+                textures.push(run(events, &mut panel, &mut game).textures_delta);
+            }
         }
         // SCROLL=points scrolls the field down first.
         let scroll: f32 = std::env::var("SCROLL").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
