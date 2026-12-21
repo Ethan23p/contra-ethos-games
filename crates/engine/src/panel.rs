@@ -1,54 +1,69 @@
 //! The config overlay: a floating button in a bottom corner, the config panel
 //! it opens, and a small widget of pinned cards while the panel is shut.
 //!
-//! The button stays put whether the panel is open or not, so it toggles in
-//! place; a long press moves it to the other bottom corner. The panel's option
-//! island sits in the corner opposite the button. With nothing pinned, the
-//! button is the only thing over the game. Sizes are in ems (see `screen.rs`).
+//! The panel is one column down the button's side of the screen: a third of
+//! the width, or all of it on a phone. The cards scroll at the top; the bottom
+//! fifth is the global section (palette, the app's own buttons, profiles), with
+//! the button in its corner. The button looks the same and stays put whether
+//! the panel is open or not; a long press moves it, and the panel with it, to
+//! the other side. The overlay takes every touch that lands on it and none
+//! that doesn't, so the game stays playable beside an open panel. Sizes are in
+//! ems (see `screen.rs`).
 
 use egui::{Align2, Context, Pos2, Rect, Ui, vec2};
 
 use crate::palette::{egui_color as role_color, role};
 use crate::runner::App;
 use crate::screen::EM;
-use crate::tune::storage;
+use crate::tune::{PROFILE_ROWS, storage};
 
 const BUTTON: f32 = 3.0 * EM;
 const MARGIN: f32 = 0.75 * EM;
 const LONG_PRESS: f64 = 0.5;
 /// Narrower than this, the panel takes the whole width.
 const PHONE: f32 = 40.0 * EM;
-const PANEL_WIDTH: f32 = 26.0 * EM;
-const ISLAND_WIDTH: f32 = 22.0 * EM;
+/// The panel's share of a wider screen, and the least that keeps cards usable.
+const WIDTH: f32 = 1.0 / 3.0;
+const MIN_WIDTH: f32 = 20.0 * EM;
+/// The global section's share of the height. It gets more only where its rows
+/// would be too short to tap.
+const GLOBAL: f32 = 0.2;
+const GLOBAL_ROWS: f32 = 1.0 + PROFILE_ROWS as f32;
+const MIN_ROW: f32 = 1.625 * EM;
+const MAX_ROW: f32 = 2.25 * EM;
+const GAP: f32 = 0.25 * EM;
+const PAD: f32 = 0.5 * EM;
+/// How much of the height the palette's controls take while open.
+const PALETTE: f32 = 0.35;
 const WIDGET_WIDTH: f32 = 22.0 * EM;
 
 pub(crate) struct Panel {
     pub open: bool,
-    /// The button's corner: bottom right, or bottom left.
+    /// The side the button and panel are on: right, or left.
     right: bool,
     held: Option<f64>,
     swapped: bool,
-    island_height: f32,
-    /// Where the overlay took the screen last frame while shut, in points: a
-    /// press landing here is the overlay's, not the game's.
+    palette_open: bool,
+    /// Where the overlay is on screen, from the last frame, in points: a press
+    /// landing here is the overlay's, not the game's.
     zones: Vec<Rect>,
     persist: bool,
 }
 
 impl Panel {
     pub fn new() -> Self {
-        let right = storage::load("config-button").is_none_or(|s| s.trim() != "left");
+        let right = storage::load("config-side").is_none_or(|s| s.trim() != "left");
         Self { right, persist: true, ..Self::unsaved() }
     }
 
-    /// Bottom right, and a long press isn't remembered (tests).
+    /// On the right, and a long press isn't remembered (tests).
     fn unsaved() -> Self {
         Self {
             open: false,
             right: true,
             held: None,
             swapped: false,
-            island_height: 0.0,
+            palette_open: false,
             zones: Vec::new(),
             persist: false,
         }
@@ -75,8 +90,10 @@ impl Panel {
     }
 
     /// Whether a press at `pos` (points) belongs to the overlay.
-    pub fn takes(&self, pos: Pos2) -> bool {
-        self.open || self.zones.iter().any(|z| z.contains(pos))
+    pub fn takes(&self, ctx: &Context, pos: Pos2) -> bool {
+        // An open list (profiles, a role's colours) can reach past the panel.
+        let list = || ctx.layer_id_at(pos).is_some_and(|layer| layer.order == egui::Order::Foreground);
+        self.zones.iter().any(|z| z.contains(pos)) || (self.open && list())
     }
 
     pub fn show<A: App>(&mut self, ctx: &Context, app: &mut A) {
@@ -85,61 +102,19 @@ impl Panel {
             self.open = false;
             return;
         }
-        if app.config().is_none() {
-            return;
-        }
+        let Some(config) = app.config() else { return };
+        config.settle(ctx);
         let screen = ctx.content_rect();
         let side = if self.right { 1.0 } else { -1.0 };
         let corner = if self.right { Align2::RIGHT_BOTTOM } else { Align2::LEFT_BOTTOM };
-        let opposite = if self.right { Align2::LEFT_BOTTOM } else { Align2::RIGHT_BOTTOM };
 
         if self.open {
-            // A light veil says the game is paused under the panel.
-            ctx.layer_painter(egui::LayerId::new(egui::Order::Background, egui::Id::unique("config veil")))
-                .rect_filled(screen, 0.0, role_color(role::INK, 0.35));
-
-            let phone = screen.width() < PHONE;
-            let width = if phone { screen.width() } else { PANEL_WIDTH };
-            let x = if phone || !self.right { screen.left() } else { screen.right() - width };
-            // Side by side with the island when wide; above it on a phone.
-            let below = if phone { self.island_height.max(BUTTON) } else { BUTTON };
-            let field_height = screen.height() - below - MARGIN * 3.0;
-            egui::Area::new(egui::Id::unique("config field"))
-                .fixed_pos(Pos2::new(x, screen.top()))
+            let rect = Self::rect(screen, self.right);
+            egui::Area::new(egui::Id::unique("config panel"))
+                .fixed_pos(rect.min)
                 .order(egui::Order::Middle)
-                .show(ctx, |ui| {
-                    let frame = egui::Frame::new()
-                        .fill(role_color(role::BACKGROUND, 0.94))
-                        .inner_margin(egui::Margin { left: 12, right: 12, top: 10, bottom: 0 });
-                    frame.show(ui, |ui| {
-                        ui.set_width(width - 24.0);
-                        ui.set_height(field_height);
-                        if let Some(config) = app.config() {
-                            config.field(ui);
-                        }
-                    });
-                });
-
-            let island_width = (screen.width() - BUTTON - MARGIN * 3.0).min(ISLAND_WIDTH);
-            let island = egui::Area::new(egui::Id::unique("config island"))
-                .anchor(opposite, vec2(-side * MARGIN, -MARGIN))
-                .order(egui::Order::Foreground)
-                .show(ctx, |ui| {
-                    egui::Frame::new()
-                        .fill(role_color(role::SURFACE, 0.98))
-                        .stroke(egui::Stroke::new(1.0, role_color(role::LINE, 1.0)))
-                        .corner_radius(14.0)
-                        .inner_margin(10.0)
-                        .show(ui, |ui| {
-                            ui.set_width(island_width - 20.0);
-                            app.config_actions(ui);
-                            crate::palette::controls(ui);
-                            if let Some(config) = app.config() {
-                                config.island(ui);
-                            }
-                        });
-                });
-            self.island_height = island.response.rect.height();
+                .show(ctx, |ui| self.column(ui, rect, app));
+            self.zones.push(rect);
         } else if app.config().is_some_and(|c| c.has_pins()) {
             let width = (screen.width() - MARGIN * 2.0).min(WIDGET_WIDTH);
             let (anchor, offset) = if app.config_widget_top() {
@@ -172,7 +147,60 @@ impl Panel {
         self.zones.push(button.response.rect);
     }
 
-    /// Tap: open or shut. Hold: move to the other corner.
+    /// The open panel's place on `screen`.
+    fn rect(screen: Rect, right: bool) -> Rect {
+        let width = if screen.width() < PHONE { screen.width() } else { (screen.width() * WIDTH).max(MIN_WIDTH) };
+        let x = if right { screen.right() - width } else { screen.left() };
+        Rect::from_min_size(Pos2::new(x, screen.top()), vec2(width, screen.height()))
+    }
+
+    /// The panel's contents: the cards, then the global section.
+    fn column<A: App>(&mut self, ui: &mut Ui, rect: Rect, app: &mut A) {
+        // Takes the presses that miss every control.
+        ui.allocate_rect(rect, egui::Sense::click_and_drag());
+        ui.painter().rect_filled(rect, 0.0, role_color(role::BACKGROUND, 0.94));
+
+        let gaps = GAP * (GLOBAL_ROWS - 1.0) + PAD * 2.0;
+        let height = (rect.height() * GLOBAL).max(MIN_ROW * GLOBAL_ROWS + gaps);
+        let row = ((height - gaps) / GLOBAL_ROWS).min(MAX_ROW);
+        let palette = if self.palette_open { rect.height() * PALETTE } else { 0.0 };
+        let (cards, global) = rect.split_top_bottom_at_y(rect.bottom() - height - palette);
+
+        ui.scope_builder(egui::UiBuilder::new().max_rect(cards.shrink2(vec2(PAD, 0.0))), |ui| {
+            ui.set_clip_rect(cards);
+            if let Some(config) = app.config() {
+                config.field(ui);
+            }
+        });
+
+        ui.painter().rect_filled(global, 0.0, role_color(role::SURFACE, 0.98));
+        let mut inner = global.shrink(PAD);
+        if self.palette_open {
+            let (top, rest) = inner.split_top_bottom_at_y(inner.top() + palette);
+            ui.scope_builder(egui::UiBuilder::new().max_rect(top), crate::palette::controls);
+            inner = rest;
+        }
+        // The button's corner stays clear.
+        if self.right {
+            inner.max.x -= BUTTON + MARGIN;
+        } else {
+            inner.min.x += BUTTON + MARGIN;
+        }
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.spacing_mut().item_spacing = vec2(6.0, GAP);
+            ui.spacing_mut().button_padding.y = 0.0;
+            ui.spacing_mut().interact_size.y = row;
+            ui.horizontal(|ui| {
+                crate::palette::header(ui, &mut self.palette_open);
+                app.config_actions(ui);
+            });
+            if let Some(config) = app.config() {
+                config.profiles(ui, row);
+            }
+        });
+    }
+
+    /// Tap: open or shut. Hold: move to the other side.
     fn button(&mut self, ui: &mut Ui) {
         let (rect, response) = ui.allocate_exact_size(vec2(BUTTON, BUTTON), egui::Sense::click());
         let now = ui.input(|i| i.time);
@@ -183,7 +211,7 @@ impl Panel {
                 self.right = !self.right;
                 self.swapped = true;
                 if self.persist {
-                    storage::save("config-button", if self.right { "right" } else { "left" });
+                    storage::save("config-side", if self.right { "right" } else { "left" });
                 }
             }
         }
@@ -198,9 +226,8 @@ impl Panel {
         // Three slider rails with knobs, on a translucent disc.
         let p = ui.painter();
         let c = rect.center();
-        let lit = self.open || down;
-        p.circle_filled(c, BUTTON * 0.5, role_color(role::INK, if lit { 0.67 } else { 0.35 }));
-        let ink = role_color(role::TEXT, if lit { 0.9 } else { 0.47 });
+        p.circle_filled(c, BUTTON * 0.5, role_color(role::INK, 0.5));
+        let ink = role_color(role::TEXT, 0.7);
         for (i, knob) in [(-1.0, 0.35), (0.0, -0.3), (1.0, 0.1)] {
             let (y, half) = (c.y + i * BUTTON * 0.15, BUTTON * 0.23);
             p.line_segment([Pos2::new(c.x - half, y), Pos2::new(c.x + half, y)], egui::Stroke::new(1.6, ink));
@@ -261,13 +288,19 @@ pub(super) mod tests {
         panel: Panel,
         game: Game,
         time: f64,
+        size: egui::Vec2,
     }
 
     impl Rig {
         fn new() -> Self {
+            Self::sized(vec2(390.0, 800.0))
+        }
+
+        fn sized(size: egui::Vec2) -> Self {
             let ctx = Context::default();
             Panel::style(&ctx);
-            let mut rig = Self { ctx, panel: Panel::unsaved(), game: Game { tuner: Tuner::unsaved() }, time: 0.0 };
+            let mut rig =
+                Self { ctx, panel: Panel::unsaved(), game: Game { tuner: Tuner::unsaved() }, time: 0.0, size };
             rig.frame(vec![]);
             rig.frame(vec![]);
             rig
@@ -276,7 +309,7 @@ pub(super) mod tests {
         fn frame(&mut self, events: Vec<Event>) -> egui::FullOutput {
             self.time += 1.0 / 60.0;
             let raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(390.0, 800.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
                 time: Some(self.time),
                 events,
                 ..Default::default()
@@ -297,6 +330,10 @@ pub(super) mod tests {
             self.frame(vec![]);
             self.frame(vec![Self::press(pos, false), Event::PointerGone]);
             self.frame(vec![]);
+        }
+
+        fn takes(&self, pos: Pos2) -> bool {
+            self.panel.takes(&self.ctx, pos)
         }
 
         fn button(&self) -> Pos2 {
@@ -364,13 +401,37 @@ pub(super) mod tests {
     }
 
     #[test]
-    fn shut_only_the_button_and_widget_take_presses() {
+    fn the_overlay_takes_presses_on_itself_and_no_others() {
+        let mut rig = Rig::sized(vec2(1200.0, 800.0));
+        let button = rig.button();
+        assert!(rig.takes(button));
+        assert!(!rig.takes(Pos2::new(1000.0, 300.0)), "shut, the game has the screen");
+        rig.tap(button);
+        assert_eq!(rig.button(), button, "the button stays put");
+        for y in [5.0, 300.0, 795.0] {
+            assert!(rig.takes(Pos2::new(805.0, y)), "the panel is the right third");
+            assert!(!rig.takes(Pos2::new(795.0, y)), "the game plays on beside it");
+        }
+        rig.tap(button);
+        assert!(!rig.takes(Pos2::new(1000.0, 300.0)));
+
+        let mut phone = Rig::new();
+        let at = phone.button();
+        phone.tap(at);
+        assert!(phone.takes(Pos2::new(5.0, 5.0)), "on a phone it's the whole width");
+    }
+
+    #[test]
+    fn drawing_the_panel_edits_nothing() {
         let mut rig = Rig::new();
-        assert!(rig.panel.takes(rig.button()));
-        assert!(!rig.panel.takes(Pos2::new(200.0, 300.0)));
+        // Off the slider's half steps, which egui would snap.
+        rig.game.tuner.current.a = 1.2;
         let at = rig.button();
         rig.tap(at);
-        assert!(rig.panel.takes(Pos2::new(200.0, 300.0)), "open, the panel is modal");
+        for _ in 0..10 {
+            rig.frame(vec![]);
+        }
+        assert_eq!(rig.game.tuner.current.a, 1.2);
     }
 
     #[test]
@@ -404,7 +465,10 @@ mod snapshot {
     #[test]
     #[ignore]
     fn snapshot_phone_panel() {
-        let (w, h, ppp) = (390.0, 844.0, 2.0);
+        // SIZE=1280x800 renders another screen.
+        let size = std::env::var("SIZE").unwrap_or("390x844".into());
+        let (w, h) = size.split_once('x').expect("SIZE=WxH");
+        let (w, h, ppp): (f32, f32, f32) = (w.parse().unwrap(), h.parse().unwrap(), 2.0);
         let ctx = Context::default();
         let mut fonts = egui::FontDefinitions::empty();
         fonts.font_data.insert("game".into(), Arc::new(egui::FontData::from_static(crate::text::FONT_BYTES)));
@@ -432,7 +496,8 @@ mod snapshot {
         }
         panel.open = true;
         game.tuner.current.e = 3;
-        for _ in 0..3 {
+        // Long enough for the panel to fade in.
+        for _ in 0..30 {
             textures.push(run(vec![Event::PointerGone], &mut panel, &mut game).textures_delta);
         }
         // SCROLL=points scrolls the field down first.

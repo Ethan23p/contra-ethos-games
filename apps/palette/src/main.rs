@@ -247,11 +247,10 @@ impl App for Gallery {
     }
 
     fn config_actions(&mut self, ui: &mut engine::egui::Ui) {
-        let wide = [ui.available_width(), 1.875 * engine::EM];
-        if ui.add(engine::egui::Button::new("Copy slices").min_size(wide.into())).clicked() {
+        if ui.button("Copy slices").clicked() {
             ui.ctx().copy_text(self.slices_text());
         }
-        if ui.add(engine::egui::Button::new("Reset slices").min_size(wide.into())).clicked() {
+        if ui.button("Reset slices").clicked() {
             self.slices[self.current] = default_slices(&self.themes[self.current]);
             self.save_slices();
         }

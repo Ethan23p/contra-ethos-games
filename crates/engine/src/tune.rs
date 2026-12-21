@@ -2,20 +2,21 @@
 //! whose `Default` is the shipped value of every tunable; the schema lists
 //! which fields the config panel shows and how.
 //!
-//! A [`Tuner`] holds the **current** values the game reads (e.g.
-//! `tuner.current.gravity`) and a list of **profiles**: named value sets.
-//! "Shipped" (the code's `Default`) and the game's presets are built in; the
-//! player adds their own, which are kept on the device. One profile can be the
-//! **device default** (what this device starts with) and one can be marked
-//! **to ship** (what Ethan intends as everyone's default; its values go into
-//! the config's `Default` by hand). Any number of fields can be **pinned**:
-//! pinned fields can be shown alone and stay reachable in a small floating
-//! widget while the panel is shut. The panel's layout lives in `panel.rs`; the
-//! cards and the option island are drawn here.
+//! A [`Tuner`] holds three sets of values: the **current** ones the game reads
+//! (e.g. `tuner.current.gravity`), the selected **profile**'s, and **Shipped**,
+//! the code's `Default`. Shipped and the game's presets are built in and never
+//! change, so the first edit made on one of them starts a new profile,
+//! "refinements 1", "refinements 2" and so on. The count goes up each time one
+//! starts, but the profile is kept only if it's saved.
 //!
-//! Profiles, pins and both marks persist (localStorage on the web, a file
-//! natively); the current values don't, so a reload starts from the device
-//! default.
+//! What a reload starts from ([`Tuner::new`]):
+//! - a new build of the app: Shipped, always;
+//! - otherwise, on a new visit (a fresh tab) with a **device default** set: that;
+//! - otherwise the profile and the current values as they were left.
+//!
+//! Any number of fields can be **pinned**: they stay reachable in a small
+//! floating widget while the panel is shut. The panel's layout lives in
+//! `panel.rs`; the cards and the profile controls are drawn here.
 
 use egui::{Color32, RichText, Ui};
 
@@ -187,18 +188,26 @@ pub struct Profile<C> {
     pub values: C,
     /// Shipped and the game's presets: always there, never overwritten.
     pub builtin: bool,
+    /// False for refinements not saved yet; their values are what they started from.
+    pub saved: bool,
 }
 
 /// What the runner's panel needs from a game's tuner, whatever its config type.
 pub trait Config {
-    /// The field of parameters: a header, then the scrollable cards.
+    /// Every parameter's card, scrolling.
     fn field(&mut self, ui: &mut Ui);
-    /// The option island: profiles and what to do with them.
-    fn island(&mut self, ui: &mut Ui);
+    /// The profile controls: four rows, each `row` high.
+    fn profiles(&mut self, ui: &mut Ui, row: f32);
     /// The floating widget's contents: the pinned fields' cards.
     fn widget(&mut self, ui: &mut Ui);
     fn has_pins(&self) -> bool;
+    /// Called every frame: keeps the current values on the device once a
+    /// change is finished (not on every frame of a drag).
+    fn settle(&mut self, ctx: &egui::Context);
 }
+
+/// Rows in [`Config::profiles`].
+pub(crate) const PROFILE_ROWS: usize = 4;
 
 pub struct Tuner<C: Tunable> {
     pub current: C,
@@ -206,14 +215,15 @@ pub struct Tuner<C: Tunable> {
     profiles: Vec<Profile<C>>,
     selected: usize,
     pinned: Vec<bool>,
-    pinned_only: bool,
-    /// The profile loaded at startup on this device.
+    /// The profile a new visit starts from on this device.
     startup: Option<String>,
-    /// The profile Ethan means to ship as everyone's default.
-    ship: Option<String>,
-    picking: bool,
+    /// How many refinements have ever been started here, saved or not.
+    refinements: u32,
     persist: bool,
-    notice: Option<(String, f64)>,
+    /// The selection or current values changed since they were last kept.
+    unsettled: bool,
+    /// The button that just did its job, and when, so it can say so.
+    flash: Option<(&'static str, f64)>,
 }
 
 impl<C: Tunable> Default for Tuner<C> {
@@ -223,23 +233,31 @@ impl<C: Tunable> Default for Tuner<C> {
 }
 
 impl<C: Tunable> Tuner<C> {
-    /// Loads saved profiles and pins, and starts from the default profile.
+    /// Loads saved profiles and pins, and picks up where this device left off
+    /// (see the module docs for the rules).
     pub fn new() -> Self {
         let mut tuner = Self::unsaved();
         tuner.persist = true;
         if let Some(text) = storage::load(C::KEY) {
             tuner.load_store(&text);
         }
+        let session = storage::load(&Self::session_key());
+        tuner.start(session.as_deref(), &storage::build(), storage::new_visit(C::KEY));
+        tuner.unsettled = true;
         tuner
+    }
+
+    fn session_key() -> String {
+        format!("{}-session", C::KEY)
     }
 
     /// Shipped values and built-in profiles only; saves nothing (tests, snapshots).
     pub fn unsaved() -> Self {
         let mut schema = Schema { fields: Vec::new(), group: "General" };
         C::schema(&mut schema);
-        let mut profiles = vec![Profile { name: "Shipped".into(), values: C::default(), builtin: true }];
+        let mut profiles = vec![Profile { name: "Shipped".into(), values: C::default(), builtin: true, saved: true }];
         for (name, values) in C::presets() {
-            profiles.push(Profile { name: name.into(), values, builtin: true });
+            profiles.push(Profile { name: name.into(), values, builtin: true, saved: true });
         }
         Self {
             current: C::default(),
@@ -247,12 +265,11 @@ impl<C: Tunable> Tuner<C> {
             fields: schema.fields,
             profiles,
             selected: 0,
-            pinned_only: false,
             startup: None,
-            ship: None,
-            picking: false,
+            refinements: 0,
             persist: false,
-            notice: None,
+            unsettled: false,
+            flash: None,
         }
     }
 
@@ -266,17 +283,14 @@ impl<C: Tunable> Tuner<C> {
         apply_values(&self.fields, &mut self.current, text);
     }
 
-    /// Pins, both marks and the player's profiles, as text.
+    /// Pins, the device default, the refinement count and the saved profiles, as text.
     fn store_text(&mut self) -> String {
         let pins: Vec<&str> = self.fields.iter().zip(&self.pinned).filter(|(_, p)| **p).map(|(f, _)| f.id).collect();
-        let mut text = format!("pins = {}\n", pins.join(", "));
+        let mut text = format!("pins = {}\nrefinements = {}\n", pins.join(", "), self.refinements);
         if let Some(name) = &self.startup {
             text += &format!("default = {name}\n");
         }
-        if let Some(name) = &self.ship {
-            text += &format!("ship = {name}\n");
-        }
-        for p in self.profiles.iter_mut().filter(|p| !p.builtin) {
+        for p in self.profiles.iter_mut().filter(|p| !p.builtin && p.saved) {
             text += &format!("[profile {}]\n{}", p.name, values_text(&self.fields, &mut p.values));
         }
         text
@@ -301,14 +315,53 @@ impl<C: Tunable> Tuner<C> {
                     }
                 }
                 None if key == "default" => self.startup = Some(value.to_string()),
-                None if key == "ship" => self.ship = Some(value.to_string()),
+                None if key == "refinements" => self.refinements = value.parse().unwrap_or(0),
                 None => {}
             }
         }
-        if let Some(i) = self.startup.as_ref().and_then(|name| self.profiles.iter().position(|p| &p.name == name)) {
+    }
+
+    /// The build, the selected profile and the current values, as text.
+    fn session_text(&mut self, build: &str) -> String {
+        let profile = &mut self.profiles[self.selected];
+        let mut text = format!("build = {build}\nselected = {}\n", profile.name);
+        text += &format!("[current]\n{}", values_text(&self.fields, &mut self.current));
+        if !profile.saved {
+            text += &format!("[unsaved]\n{}", values_text(&self.fields, &mut profile.values));
+        }
+        text
+    }
+
+    /// Picks what to start from, given what was kept, this build and whether
+    /// this is a new visit.
+    fn start(&mut self, session: Option<&str>, build: &str, new_visit: bool) {
+        let Some((head, rest)) = session.and_then(|s| s.split_once("[current]\n")) else { return };
+        let line = |key: &str| head.lines().find_map(|l| l.strip_prefix(key)?.strip_prefix(" = "));
+        if line("build") != Some(build) {
+            return;
+        }
+        if new_visit && let Some(i) = self.startup.as_deref().and_then(|name| self.find(name)) {
             self.selected = i;
             self.current = self.profiles[i].values.clone();
+            return;
         }
+        let (current, unsaved) = rest.split_once("[unsaved]\n").map_or((rest, None), |(c, u)| (c, Some(u)));
+        let name = line("selected").unwrap_or_default();
+        self.selected = match (self.find(name), unsaved) {
+            (Some(i), _) => i,
+            (None, Some(text)) => {
+                let i = self.add_profile(name, C::default());
+                self.profiles[i].saved = false;
+                apply_values(&self.fields, &mut self.profiles[i].values, text);
+                i
+            }
+            (None, None) => 0,
+        };
+        self.apply_text(current);
+    }
+
+    fn find(&self, name: &str) -> Option<usize> {
+        self.profiles.iter().position(|p| p.name == name)
     }
 
     fn save(&mut self) {
@@ -327,12 +380,60 @@ impl<C: Tunable> Tuner<C> {
             }
             return i;
         }
-        self.profiles.push(Profile { name: name.into(), values, builtin: false });
+        self.profiles.push(Profile { name: name.into(), values, builtin: false, saved: true });
         self.profiles.len() - 1
     }
 
-    fn say(&mut self, ui: &Ui, text: impl Into<String>) {
-        self.notice = Some((text.into(), ui.ctx().input(|i| i.time)));
+    /// The player changed a value by hand. On a built-in profile that starts
+    /// new refinements; earlier ones that were never saved go.
+    fn edited(&mut self) {
+        self.unsettled = true;
+        if !self.profiles[self.selected].builtin {
+            return;
+        }
+        let from = self.profiles[self.selected].values.clone();
+        // Built-ins come first, so dropping a player's profile can't move them.
+        self.profiles.retain(|p| p.saved);
+        let name = loop {
+            self.refinements += 1;
+            let name = format!("refinements {}", self.refinements);
+            if self.find(&name).is_none() {
+                break name;
+            }
+        };
+        self.selected = self.add_profile(&name, from);
+        self.profiles[self.selected].saved = false;
+        self.save();
+    }
+
+    /// Selects a profile; its values reach the game only through Load.
+    fn select(&mut self, i: usize) {
+        let old = &mut self.profiles[self.selected];
+        if i != self.selected && !old.saved {
+            // Unsaved refinements remember where they got to, to come back to.
+            old.values = self.current.clone();
+        }
+        self.selected = i;
+        self.unsettled = true;
+    }
+
+    /// Loads the selected profile's values, all or only the pinned ones.
+    fn load(&mut self, only_pinned: bool) {
+        let from = &mut self.profiles[self.selected].values;
+        Self::copy_values(&self.fields, &self.pinned, from, &mut self.current, only_pinned);
+        self.unsettled = true;
+    }
+
+    /// Saves the current values into the selected profile, all or only the pinned ones.
+    fn keep(&mut self, only_pinned: bool) {
+        let profile = &mut self.profiles[self.selected];
+        if profile.builtin {
+            return;
+        }
+        Self::copy_values(&self.fields, &self.pinned, &mut self.current, &mut profile.values, only_pinned);
+        profile.saved = true;
+        self.unsettled = true;
+        self.save();
     }
 
     /// Copies `from`'s values into `to`, every field or only the pinned ones.
@@ -346,184 +447,157 @@ impl<C: Tunable> Tuner<C> {
     }
 }
 
-impl<C: Tunable> Config for Tuner<C> {
-    fn field(&mut self, ui: &mut Ui) {
-        ui.horizontal(|ui| {
-            ui.heading("Config");
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.button("Copy values").clicked() {
-                    let text = self.to_text();
-                    ui.ctx().copy_text(text);
-                    self.say(ui, "Current values copied.");
-                }
-                let any = self.has_pins();
-                ui.add_enabled_ui(any || self.pinned_only, |ui| ui.toggle_value(&mut self.pinned_only, "Pinned only"));
-            });
-        });
-        ui.add_space(4.0);
-
-        let Self { fields, pinned, current, profiles, selected, pinned_only, .. } = self;
+impl<C: Tunable> Tuner<C> {
+    /// The cards, every one or only the pinned, under their group headings.
+    fn cards(&mut self, ui: &mut Ui, only_pinned: bool) {
+        let Self { fields, pinned, current, profiles, selected, .. } = self;
         let profile = &mut profiles[*selected];
-        let mut pins_changed = false;
-        egui::ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
-            let mut group = "";
-            for (i, field) in fields.iter().enumerate() {
-                if *pinned_only && !pinned[i] {
-                    continue;
-                }
-                if field.group != group {
-                    group = field.group;
-                    ui.add_space(6.0);
-                    ui.label(RichText::new(group.to_uppercase()).small().color(dim()));
-                }
-                let out = card(ui, field, current, Some((&profile.name, &mut profile.values)), Some(&mut pinned[i]));
-                pins_changed |= out.pin_toggled;
+        let mut out = CardOut::default();
+        let mut group = "";
+        for (field, pin) in fields.iter().zip(pinned.iter_mut()) {
+            if only_pinned && !*pin {
+                continue;
             }
-            if *pinned_only && !pinned.iter().any(|&p| p) {
-                ui.label(RichText::new("Nothing pinned.").color(dim()));
+            if !only_pinned && field.group != group {
+                group = field.group;
+                ui.add_space(6.0);
+                ui.label(RichText::new(group.to_uppercase()).small().color(dim()));
             }
-            ui.add_space(8.0);
-        });
-        if pins_changed {
-            if !self.has_pins() {
-                self.pinned_only = false;
-            }
+            let card = card(ui, field, current, &profile.name, &mut profile.values, pin);
+            out.pin_toggled |= card.pin_toggled;
+            out.edited |= card.edited;
+            out.loaded |= card.loaded;
+        }
+        self.unsettled |= out.loaded;
+        if out.edited {
+            self.edited();
+        }
+        if out.pin_toggled {
             self.save();
         }
     }
 
-    fn island(&mut self, ui: &mut Ui) {
+    /// A button that says `done` for a moment after `flash` was set to it.
+    fn button(&self, ui: &mut Ui, label: &'static str, done: &'static str, size: [f32; 2], enabled: bool) -> bool {
+        let now = ui.input(|i| i.time);
+        let flashing = self.flash.is_some_and(|(id, at)| id == done && now - at < 1.5);
+        let text = if flashing { done } else { label };
+        ui.add_enabled(enabled, egui::Button::new(text).min_size(size.into())).clicked()
+    }
+
+    /// Load or Save: the label, then All and Pinned. `Some(only_pinned)` when tapped.
+    fn all_or_pinned(
+        &self,
+        ui: &mut Ui,
+        label: &str,
+        done: [&'static str; 2],
+        row: f32,
+        enabled: bool,
+    ) -> Option<bool> {
+        let gap = ui.spacing().item_spacing.x;
+        let half = [(ui.available_width() - gap * 2.0 - 2.5 * EM) / 2.0, row];
+        let mut tapped = None;
+        ui.horizontal(|ui| {
+            ui.add_sized([2.5 * EM, row], egui::Label::new(label));
+            if self.button(ui, "All", done[0], half, enabled) {
+                tapped = Some(false);
+            }
+            if self.button(ui, "Pinned", done[1], half, enabled && self.has_pins()) {
+                tapped = Some(true);
+            }
+        });
+        tapped
+    }
+}
+
+impl<C: Tunable> Config for Tuner<C> {
+    fn field(&mut self, ui: &mut Ui) {
+        egui::ScrollArea::vertical().id_salt("config cards").auto_shrink([false, false]).show(ui, |ui| {
+            self.cards(ui, false);
+            ui.add_space(8.0);
+        });
+    }
+
+    fn profiles(&mut self, ui: &mut Ui, row: f32) {
+        let now = ui.input(|i| i.time);
         let width = ui.available_width();
-        let mut dirty = false;
+        let half = [(width - ui.spacing().item_spacing.x) / 2.0, row];
+        let Profile { name, builtin, saved, .. } = &self.profiles[self.selected];
+        let (name, builtin, saved) = (name.clone(), *builtin, *saved);
 
-        // Profile selector: tap to open the list, pick one or start a new one.
-        if self.picking {
-            egui::Frame::new().fill(card_fill()).corner_radius(8.0).inner_margin(6.0).show(ui, |ui| {
-                ui.set_width(ui.available_width());
-                for i in 0..self.profiles.len() {
-                    let p = &self.profiles[i];
-                    let mut label = p.name.clone();
-                    if self.startup.as_deref() == Some(p.name.as_str()) {
-                        label += " · device default";
-                    }
-                    if self.ship.as_deref() == Some(p.name.as_str()) {
-                        label += " · to ship";
-                    }
-                    if p.builtin {
-                        label += " · built-in";
-                    }
-                    if ui.selectable_label(i == self.selected, label).clicked() {
-                        self.selected = i;
-                        self.picking = false;
-                    }
-                }
-                if ui.button("New profile…").clicked() {
-                    let suggested = format!("Profile {}", self.profiles.iter().filter(|p| !p.builtin).count() + 1);
-                    if let Some(name) = ask_name(&suggested) {
-                        let values = self.current.clone();
-                        self.selected = self.add_profile(&name, values);
-                        self.say(ui, format!("Made \"{name}\" from the current values."));
-                        dirty = true;
-                    }
-                    self.picking = false;
-                }
-            });
-        }
-        let name = self.profiles[self.selected].name.clone();
-        let builtin = self.profiles[self.selected].builtin;
-        let marker = if self.picking { "close" } else { "change" };
-        if ui.add(egui::Button::new(format!("Profile: {name}   ({marker})")).min_size([width, ROW].into())).clicked() {
-            self.picking = !self.picking;
-        }
-
-        let half = [(width - ui.spacing().item_spacing.x - 2.75 * EM) / 2.0, ROW];
-        let Self { fields, pinned, current, profiles, selected, .. } = self;
-        let profile = &mut profiles[*selected];
-        let any_pins = pinned.iter().any(|&p| p);
-        let mut note = None;
         ui.horizontal(|ui| {
-            ui.add_sized([2.5 * EM, ROW], egui::Label::new("Load"));
-            if ui.add(egui::Button::new("All").min_size(half.into())).clicked() {
-                Self::copy_values(fields, pinned, &mut profile.values, current, false);
-                note = Some(format!("Loaded \"{}\".", profile.name));
+            let is_startup = self.startup.as_deref() == Some(name.as_str());
+            let default = egui::Button::new("Device default").selected(is_startup).min_size(half.into());
+            // Unsaved refinements may be gone by the next visit.
+            if ui.add_enabled(saved, default).clicked() {
+                self.startup = (!is_startup).then(|| name.clone());
+                self.save();
             }
-            if ui.add_enabled(any_pins, egui::Button::new("Pinned").min_size(half.into())).clicked() {
-                Self::copy_values(fields, pinned, &mut profile.values, current, true);
-                note = Some(format!("Loaded the pinned values of \"{}\".", profile.name));
-            }
-        });
-        ui.horizontal(|ui| {
-            ui.add_sized([2.5 * EM, ROW], egui::Label::new("Save"));
-            if ui.add_enabled(!builtin, egui::Button::new("All").min_size(half.into())).clicked() {
-                Self::copy_values(fields, pinned, current, &mut profile.values, false);
-                note = Some(format!("Saved into \"{}\".", profile.name));
-                dirty = true;
-            }
-            if ui.add_enabled(!builtin && any_pins, egui::Button::new("Pinned").min_size(half.into())).clicked() {
-                Self::copy_values(fields, pinned, current, &mut profile.values, true);
-                note = Some(format!("Saved the pinned values into \"{}\".", profile.name));
-                dirty = true;
-            }
-        });
-        let half = [(width - ui.spacing().item_spacing.x) / 2.0, ROW];
-        let is_startup = self.startup.as_deref() == Some(name.as_str());
-        let is_ship = self.ship.as_deref() == Some(name.as_str());
-        ui.horizontal(|ui| {
-            let label = "Device default";
-            if ui.add(egui::Button::new(label).selected(is_startup).min_size(half.into())).clicked() {
-                self.startup = if is_startup { None } else { Some(name.clone()) };
-                note = Some(if is_startup {
-                    "This device starts from Shipped again.".into()
-                } else {
-                    format!("This device now starts from \"{name}\".")
-                });
-                dirty = true;
-            }
-            let label = if is_ship { "To ship (copy)" } else { "Mark to ship" };
-            if ui.add(egui::Button::new(label).selected(is_ship).min_size(half.into())).clicked() {
-                let text = values_text(&self.fields, &mut self.profiles[self.selected].values);
+            if self.button(ui, "Copy values", "Copied", half, true) {
+                let text = self.to_text();
                 ui.ctx().copy_text(text);
-                self.ship = Some(name.clone());
-                note = Some(format!(
-                    "\"{name}\" is marked to ship and its values are copied: send them to Claude to make them everyone's default."
-                ));
-                dirty = true;
+                self.flash = Some(("Copied", now));
             }
         });
-        if let Some(note) = note {
-            self.say(ui, note);
+
+        let done = ["Loaded all", "Loaded pins"];
+        if let Some(only_pinned) = self.all_or_pinned(ui, "Load", done, row, true) {
+            self.load(only_pinned);
+            self.flash = Some((done[only_pinned as usize], now));
         }
 
-        if let Some((text, at)) = &self.notice
-            && ui.ctx().input(|i| i.time) - at < 6.0
-        {
-            ui.add(egui::Label::new(RichText::new(text).small().color(dim())).wrap());
+        let label = |p: &Profile<C>| if p.saved { p.name.clone() } else { format!("{} (unsaved)", p.name) };
+        let mut pick = self.selected;
+        let mut new = false;
+        egui::ComboBox::from_id_salt("config profile")
+            .selected_text(label(&self.profiles[self.selected]))
+            .width(width)
+            .height(20.0 * EM)
+            .truncate()
+            .show_ui(ui, |ui| {
+                for (i, p) in self.profiles.iter().enumerate() {
+                    let mut text = label(p);
+                    if self.startup.as_deref() == Some(p.name.as_str()) {
+                        text += " · device default";
+                    }
+                    ui.selectable_value(&mut pick, i, text);
+                }
+                new = ui.selectable_label(false, "New profile…").clicked();
+            });
+        if pick != self.selected {
+            self.select(pick);
         }
-        if dirty {
-            self.save();
+        if new {
+            let suggested = format!("Profile {}", self.profiles.iter().filter(|p| !p.builtin).count() + 1);
+            if let Some(name) = ask_name(&suggested) {
+                let i = self.add_profile(&name, self.current.clone());
+                self.select(i);
+                self.save();
+            }
+        }
+
+        let done = ["Saved all", "Saved pins"];
+        if let Some(only_pinned) = self.all_or_pinned(ui, "Save", done, row, !builtin) {
+            self.keep(only_pinned);
+            self.flash = Some((done[only_pinned as usize], now));
         }
     }
 
     fn widget(&mut self, ui: &mut Ui) {
-        let Self { fields, pinned, current, profiles, selected, .. } = self;
-        let profile = &mut profiles[*selected];
-        let mut pins_changed = false;
-        egui::ScrollArea::vertical().max_height(ui.ctx().content_rect().height() * 0.5).show(ui, |ui| {
-            for (i, field) in fields.iter().enumerate() {
-                if pinned[i] {
-                    let out =
-                        card(ui, field, current, Some((&profile.name, &mut profile.values)), Some(&mut pinned[i]));
-                    pins_changed |= out.pin_toggled;
-                }
-            }
-        });
-        if pins_changed {
-            self.save();
-        }
+        let max = ui.ctx().content_rect().height() * 0.5;
+        egui::ScrollArea::vertical().id_salt("config pins").max_height(max).show(ui, |ui| self.cards(ui, true));
     }
 
     fn has_pins(&self) -> bool {
         self.pinned.iter().any(|&p| p)
+    }
+
+    fn settle(&mut self, ctx: &egui::Context) {
+        if self.unsettled && self.persist && !ctx.input(|i| i.pointer.any_down()) {
+            let text = self.session_text(&storage::build());
+            storage::save(&Self::session_key(), &text);
+            self.unsettled = false;
+        }
     }
 }
 
@@ -540,8 +614,13 @@ fn accent() -> Color32 {
     crate::palette::egui_color(crate::palette::role::ACCENT, 1.0)
 }
 
+#[derive(Default)]
 struct CardOut {
     pin_toggled: bool,
+    /// The control changed the value.
+    edited: bool,
+    /// The profile's value was put back.
+    loaded: bool,
 }
 
 /// One parameter card: label, then the current value, the selected profile's
@@ -550,34 +629,31 @@ fn card<C>(
     ui: &mut Ui,
     field: &Field<C>,
     current: &mut C,
-    profile: Option<(&str, &mut C)>,
-    pinned: Option<&mut bool>,
+    profile: &str,
+    values: &mut C,
+    pinned: &mut bool,
 ) -> CardOut {
-    let mut out = CardOut { pin_toggled: false };
+    let mut out = CardOut::default();
     egui::Frame::new().fill(card_fill()).corner_radius(10.0).inner_margin(egui::Margin::symmetric(10, 8)).show(
         ui,
         |ui| {
             ui.set_width(ui.available_width());
             let value = RichText::new(field.show(field.get(current))).color(accent());
             // The selected profile's value in brackets; tap it to use it.
-            let theirs = profile.map(|(name, values)| {
-                let theirs = field.get(values);
-                let differs = (field.get(current) - theirs).abs() > 1e-4 * theirs.abs().max(1.0);
-                (name, theirs, differs)
-            });
-            let bracket = theirs.map(|(_, v, _)| RichText::new(format!("({})", field.show(v))).color(dim()));
+            let theirs = field.get(values);
+            let differs = (field.get(current) - theirs).abs() > 1e-4 * theirs.abs().max(1.0);
+            let bracket = RichText::new(format!("({})", field.show(theirs))).color(dim());
             // Drawn in the layout's direction: value, then bracket.
             let mut values = |ui: &mut Ui, right_to_left: bool| {
                 let mut bracket_ui = |ui: &mut Ui| {
-                    if let (Some((name, v, differs)), Some(text)) = (theirs, bracket.clone()) {
-                        if differs {
-                            let tip = format!("The value in {name}. Tap to use it.");
-                            if ui.add(egui::Button::new(text).frame(false)).on_hover_text(tip).clicked() {
-                                field.set(current, v);
-                            }
-                        } else {
-                            ui.label(text).on_hover_text(format!("Same as {name}."));
+                    if differs {
+                        let tip = format!("The value in {profile}. Tap to use it.");
+                        if ui.add(egui::Button::new(bracket.clone()).frame(false)).on_hover_text(tip).clicked() {
+                            field.set(current, theirs);
+                            out.loaded = true;
                         }
+                    } else {
+                        ui.label(bracket.clone()).on_hover_text(format!("Same as {profile}."));
                     }
                 };
                 if right_to_left {
@@ -588,24 +664,19 @@ fn card<C>(
                     bracket_ui(ui);
                 }
             };
+            let mut pin_toggled = false;
             // Label, values and pin share a row when the values leave the
             // label room; otherwise the values take their own row under it, so
             // nothing ever runs past the card's edge.
             let gap = ui.spacing().item_spacing.x;
-            let needed = text_width(ui, &value)
-                + bracket.as_ref().map_or(0.0, |b| gap + text_width(ui, b))
-                + if pinned.is_some() { gap + ROW } else { 0.0 }
-                + gap
-                + LABEL_ROOM;
+            let needed = text_width(ui, &value) + gap + text_width(ui, &bracket) + gap + ROW + gap + LABEL_ROOM;
             let one_row = needed <= ui.available_width();
             ui.horizontal(|ui| {
                 // From the right; the label takes what's left and truncates.
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if let Some(pinned) = pinned
-                        && pin_button(ui, *pinned).clicked()
-                    {
+                    if pin_button(ui, *pinned).clicked() {
                         *pinned = !*pinned;
-                        out.pin_toggled = true;
+                        pin_toggled = true;
                     }
                     if one_row {
                         values(ui, true);
@@ -619,7 +690,8 @@ fn card<C>(
             if !one_row {
                 ui.horizontal_wrapped(|ui| values(ui, false));
             }
-            controls(ui, field, current);
+            out.pin_toggled = pin_toggled;
+            out.edited = controls(ui, field, current);
         },
     );
     ui.add_space(4.0);
@@ -638,72 +710,100 @@ fn text_width(ui: &Ui, text: &RichText) -> f32 {
         .x
 }
 
-fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) {
+/// Whether the player is moving this slider now. egui's slider also snaps its
+/// value to the step just by being drawn, and that mustn't count as an edit.
+fn moved(ui: &Ui, r: &egui::Response) -> bool {
+    let keys = || ui.input(|i| i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowRight));
+    r.changed() && (r.interact_pointer_pos().is_some() || (r.has_focus() && keys()))
+}
+
+/// "-", the slider filling the room between, "+". Returns -1, 0 or 1 for the
+/// buttons; `ends` are the range's labels.
+fn stepper(ui: &mut Ui, ends: Option<[&str; 2]>, slider: impl FnOnce(&mut Ui)) -> i32 {
     let button = |ui: &mut Ui, text: &str| ui.add(egui::Button::new(text).min_size([ROW, ROW].into())).clicked();
+    let end = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).small().color(dim()));
+    let mut by = 0;
+    ui.horizontal(|ui| {
+        by -= button(ui, "-") as i32;
+        if let Some([lo, _]) = ends {
+            end(ui, lo);
+        }
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            by += button(ui, "+") as i32;
+            if let Some([_, hi]) = ends {
+                end(ui, hi);
+            }
+            ui.spacing_mut().slider_width = ui.available_width().max(4.0 * EM);
+            slider(ui);
+        });
+    });
+    by
+}
+
+/// Draws the field's control; true if the player changed the value.
+fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) -> bool {
     match &field.control {
         Control::Float { get, min, max, step } => {
-            ui.horizontal(|ui| {
-                let v = get(current);
-                if button(ui, "-") {
-                    *v = ((*v - step) / step).round() * step;
+            let v = get(current);
+            let old = *v;
+            let (lo, hi) = (field.show(*min as f64), field.show(*max as f64));
+            let ends = [&lo, &hi].map(|s| s.split(' ').next().unwrap_or(""));
+            let by = stepper(ui, Some(ends), |ui| {
+                let mut new = *v;
+                let r = ui.add(egui::Slider::new(&mut new, *min..=*max).step_by(*step as f64).show_value(false));
+                if moved(ui, &r) {
+                    *v = new;
                 }
-                let (lo, hi) = (field.show(*min as f64), field.show(*max as f64));
-                ui.label(RichText::new(lo.split(' ').next().unwrap_or("")).small().color(dim()));
-                ui.spacing_mut().slider_width = (ui.available_width() - 5.5 * EM).max(4.0 * EM);
-                ui.add(egui::Slider::new(v, *min..=*max).step_by(*step as f64).show_value(false));
-                ui.label(RichText::new(hi.split(' ').next().unwrap_or("")).small().color(dim()));
-                if button(ui, "+") {
-                    *v = ((*v + step) / step).round() * step;
-                }
-                *v = v.clamp(*min, *max);
             });
+            if by != 0 {
+                *v = (((*v + by as f32 * step) / step).round() * step).clamp(*min, *max);
+            }
+            *v != old
         }
         Control::Int { get, min, max } => {
-            ui.horizontal(|ui| {
-                let v = get(current);
-                if button(ui, "-") {
-                    *v -= 1;
+            let v = get(current);
+            let old = *v;
+            let (lo, hi) = (min.to_string(), max.to_string());
+            let by = stepper(ui, Some([&lo, &hi]), |ui| {
+                let mut new = *v;
+                let r = ui.add(egui::Slider::new(&mut new, *min..=*max).show_value(false));
+                if moved(ui, &r) {
+                    *v = new;
                 }
-                ui.label(RichText::new(min.to_string()).small().color(dim()));
-                ui.spacing_mut().slider_width = (ui.available_width() - 5.5 * EM).max(4.0 * EM);
-                ui.add(egui::Slider::new(v, *min..=*max).show_value(false));
-                ui.label(RichText::new(max.to_string()).small().color(dim()));
-                if button(ui, "+") {
-                    *v += 1;
-                }
-                *v = (*v).clamp(*min, *max);
             });
+            if by != 0 {
+                *v = (*v + by).clamp(*min, *max);
+            }
+            *v != old
         }
         Control::Toggle { get } => {
+            let v = get(current);
+            let old = *v;
             ui.horizontal(|ui| {
-                let v = get(current);
                 ui.selectable_value(v, false, "Off");
                 ui.selectable_value(v, true, "On");
             });
+            *v != old
         }
         Control::Choice { get, options, notched: true } => {
-            ui.horizontal(|ui| {
-                let v = get(current);
-                let last = options.len().saturating_sub(1);
-                if button(ui, "-") {
-                    *v = v.saturating_sub(1);
-                }
-                // "+" from the right, then the slider takes the room between.
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if button(ui, "+") {
-                        *v = (*v + 1).min(last);
-                    }
-                    notched(ui, v, last, ui.available_width().max(4.0 * EM));
-                });
+            let v = get(current);
+            let old = *v;
+            let last = options.len().saturating_sub(1);
+            let by = stepper(ui, None, |ui| {
+                notched(ui, v, last, ui.available_width().max(4.0 * EM));
             });
+            *v = v.saturating_add_signed(by as isize).min(last);
+            *v != old
         }
         Control::Choice { get, options, .. } => {
+            let v = get(current);
+            let old = *v;
             ui.horizontal_wrapped(|ui| {
-                let v = get(current);
                 for (i, option) in options.iter().enumerate() {
                     ui.selectable_value(v, i, *option);
                 }
             });
+            *v != old
         }
     }
 }
@@ -810,6 +910,43 @@ pub mod storage {
         }
     }
 
+    /// Names this build of the app: on the web, the wasm file's name, which
+    /// Trunk gives a hash of the build; natively, when the program was built.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn build() -> String {
+        web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.query_selector("link[rel=preload][as=fetch]").ok()?)
+            .and_then(|e| e.get_attribute("href"))
+            .unwrap_or_default()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn build() -> String {
+        std::env::current_exe()
+            .and_then(|p| p.metadata()?.modified())
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| d.as_millis().to_string())
+            .unwrap_or_default()
+    }
+
+    /// Whether `key` is asking for the first time in this tab; a reload isn't
+    /// a new visit. Natively every launch is one.
+    #[cfg(target_arch = "wasm32")]
+    pub(crate) fn new_visit(key: &str) -> bool {
+        let Some(s) = web_sys::window().and_then(|w| w.session_storage().ok()?) else { return true };
+        let key = format!("contra-ethos:visit:{key}");
+        let seen = s.get_item(&key).ok().flatten().is_some();
+        let _ = s.set_item(&key, "1");
+        !seen
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn new_visit(_key: &str) -> bool {
+        true
+    }
+
     #[cfg(not(target_arch = "wasm32"))]
     fn path(key: &str) -> std::path::PathBuf {
         std::env::temp_dir().join("contra-ethos").join(format!("{key}.tune"))
@@ -891,16 +1028,15 @@ mod tests {
         t.pinned[0] = true;
         t.pinned[3] = true;
         t.startup = Some("Mine".into());
-        t.ship = Some("Other".into());
+        t.refinements = 7;
         let text = t.store_text();
         assert!(!text.contains("[profile Shipped]"), "built-ins aren't saved");
 
         let mut back = Tuner::<Config>::unsaved();
         back.load_store(&text);
         assert_eq!(back.pinned, vec![true, false, false, true]);
-        assert_eq!(back.current.speed, 4.0, "the default profile loads first");
-        assert_eq!(back.profiles[back.selected].name, "Mine");
-        assert_eq!(back.ship.as_deref(), Some("Other"));
+        assert_eq!(back.startup.as_deref(), Some("Mine"));
+        assert_eq!(back.refinements, 7);
         assert_eq!(
             back.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
             ["Shipped", "Fast", "Mine", "Other"]
@@ -922,5 +1058,106 @@ mod tests {
         let mut from = Config { speed: 9.0, size: 6, ..Config::default() };
         Tuner::copy_values(&t.fields, &t.pinned, &mut from, &mut t.current, true);
         assert_eq!((t.current.speed, t.current.size), (9.0, 5));
+    }
+
+    fn name(t: &Tuner<Config>) -> &str {
+        &t.profiles[t.selected].name
+    }
+
+    /// Sets the speed as a hand on its slider would.
+    fn edit(t: &mut Tuner<Config>, speed: f32) {
+        t.current.speed = speed;
+        t.edited();
+    }
+
+    /// The next load of the page, with what this one kept.
+    fn reload(t: &mut Tuner<Config>, build: &str, new_visit: bool) -> Tuner<Config> {
+        let mut back = Tuner::<Config>::unsaved();
+        back.load_store(&t.store_text());
+        back.start(Some(&t.session_text("a")), build, new_visit);
+        back
+    }
+
+    #[test]
+    fn editing_shipped_starts_refinements_and_counts_every_start() {
+        let mut t = Tuner::<Config>::unsaved();
+        edit(&mut t, 2.0);
+        assert_eq!((name(&t), t.current.speed), ("refinements 1", 2.0));
+        edit(&mut t, 3.0);
+        assert_eq!(name(&t), "refinements 1", "further edits stay in it");
+        t.select(0);
+        t.load(false);
+        assert_eq!(name(&t), "Shipped", "loading isn't an edit");
+        edit(&mut t, 4.0);
+        assert_eq!(name(&t), "refinements 2");
+        assert!(t.find("refinements 1").is_none(), "never saved, so it goes");
+        assert_eq!(t.profiles[0].values, Config::default());
+        assert!(!t.store_text().contains("[profile"), "nothing was saved");
+        assert_eq!(reload(&mut t, "b", false).refinements, 2, "the count is kept anyway");
+    }
+
+    #[test]
+    fn saved_refinements_stay() {
+        let mut t = Tuner::<Config>::unsaved();
+        edit(&mut t, 2.0);
+        t.keep(false);
+        t.select(0);
+        edit(&mut t, 3.0);
+        assert_eq!(name(&t), "refinements 2");
+        let mut back = reload(&mut t, "b", false);
+        let i = back.find("refinements 1").expect("saved");
+        back.select(i);
+        back.load(false);
+        assert_eq!(back.current.speed, 2.0);
+    }
+
+    #[test]
+    fn unsaved_refinements_can_be_returned_to() {
+        let mut t = Tuner::<Config>::unsaved();
+        edit(&mut t, 2.0);
+        t.select(1);
+        t.load(false);
+        assert_eq!(t.current.speed, 9.0);
+        t.select(t.find("refinements 1").unwrap());
+        t.load(false);
+        assert_eq!(t.current.speed, 2.0);
+    }
+
+    #[test]
+    fn a_reload_keeps_the_selection_and_values() {
+        let mut t = Tuner::<Config>::unsaved();
+        edit(&mut t, 2.0);
+        let mut back = reload(&mut t, "a", true);
+        assert_eq!((name(&back), back.current.speed), ("refinements 1", 2.0));
+        assert!(!back.profiles[back.selected].saved, "still unsaved");
+        assert_eq!(back.profiles[back.selected].values, Config::default(), "and compared with where it started");
+        back.keep(false);
+        back.current.speed = 5.0;
+        let again = reload(&mut back, "a", false);
+        assert_eq!((name(&again), again.current.speed), ("refinements 1", 5.0));
+        assert_eq!(again.profiles[again.selected].values.speed, 2.0);
+    }
+
+    #[test]
+    fn a_new_build_resets_to_shipped_whatever_was_set() {
+        let mut t = Tuner::<Config>::unsaved();
+        edit(&mut t, 2.0);
+        t.keep(false);
+        t.startup = Some("refinements 1".into());
+        for new_visit in [false, true] {
+            let back = reload(&mut t, "b", new_visit);
+            assert_eq!((name(&back), &back.current), ("Shipped", &Config::default()));
+            assert!(back.find("refinements 1").is_some(), "saved profiles survive");
+        }
+    }
+
+    #[test]
+    fn a_new_visit_starts_from_the_device_default() {
+        let mut t = Tuner::<Config>::unsaved();
+        t.startup = Some("Fast".into());
+        edit(&mut t, 2.0);
+        assert_eq!(name(&reload(&mut t, "a", true)), "Fast");
+        assert_eq!(reload(&mut t, "a", true).current.speed, 9.0);
+        assert_eq!(reload(&mut t, "a", false).current.speed, 2.0, "a reload isn't a new visit");
     }
 }
