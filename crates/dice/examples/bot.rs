@@ -1,8 +1,8 @@
 //! A greedy bot playing whole games, for tuning the spawn rules:
-//! `cargo run --release -p dice --example bot -- mature=0.2`. Each turn it takes
+//! `cargo run --release -p dice --example bot -- exponent=1 headroom=0`. Each turn it takes
 //! the placement that scores most, then the one that leaves the fewest dice.
 
-use dice::{Game, Pos, Rules};
+use dice::{Game, Pos, Rules, Step};
 
 const GAMES: u64 = 60;
 const LIMIT: usize = 3000;
@@ -33,12 +33,14 @@ fn main() {
         let Some((k, v)) = arg.split_once('=') else { continue };
         let v: f64 = v.parse().expect("number");
         match k {
-            "mature" => r.mature = v,
-            "temperature" => r.temperature = v,
+            "exponent" => r.exponent = v,
+            "headroom" => r.headroom = v as u32,
             _ => panic!("unknown rule {k}"),
         }
     }
     let mut rows = Vec::new();
+    // Spawned dice by how far they sit from the board's top die: below, at, above.
+    let (mut below, mut at_top, mut above) = (0usize, 0usize, 0usize);
     for seed in 0..GAMES {
         let mut g = Game::new(r.clone(), seed);
         let mut turns = 0;
@@ -47,7 +49,18 @@ fn main() {
             for _ in 0..rotate {
                 g.rotate(slot);
             }
-            g.place(slot, 0, at).unwrap();
+            let turn = g.place(slot, 0, at).unwrap();
+            let top = g.board().dice().map(|(_, d)| d.value).max().unwrap_or(1);
+            for step in &turn.steps {
+                let Step::Spawn { cluster, .. } = step else { continue };
+                for &(_, v) in &cluster.cells {
+                    match v.cmp(&top) {
+                        std::cmp::Ordering::Less => below += 1,
+                        std::cmp::Ordering::Equal => at_top += 1,
+                        std::cmp::Ordering::Greater => above += 1,
+                    }
+                }
+            }
             turns += 1;
         }
         let top = g.board().dice().map(|(_, d)| d.value).max().unwrap_or(0);
@@ -59,4 +72,11 @@ fn main() {
         v[v.len() / 2]
     };
     println!("median of {GAMES}: {} turns, score {}, top die {}", mid(|r| r.0), mid(|r| r.1), mid(|r| r.2));
+    let all = (below + at_top + above).max(1) as f64;
+    println!(
+        "spawned dice vs the board's top die: {:.1}% below, {:.1}% equal, {:.1}% above",
+        100.0 * below as f64 / all,
+        100.0 * at_top as f64 / all,
+        100.0 * above as f64 / all
+    );
 }

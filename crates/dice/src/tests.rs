@@ -302,9 +302,10 @@ fn gravity_falls_then_merges_then_falls_again() {
 
 // Spawn distribution
 
+/// Spawns on a board whose largest value is 8.
 fn spawns(rules: &Rules, n: usize) -> Vec<Cluster> {
     let mut rng = Rng::new(42);
-    (0..n).map(|_| cluster::spawn(rules, &mut rng, 0)).collect()
+    (0..n).map(|_| cluster::spawn(rules, &mut rng, 8)).collect()
 }
 
 #[test]
@@ -337,10 +338,10 @@ fn spawn_distribution_shapes_are_uniform_up_to_rotation() {
 }
 
 #[test]
-fn spawn_distribution_values_follow_exp_minus_mass_over_t() {
+fn spawn_distribution_values_follow_a_power_law_in_mass() {
     // Independent rolls: the variety rules off.
     let rules = Rules { no_repeat: false, one_pair: false, ..Rules::default() };
-    let weights = value_weights(&rules);
+    let weights = value_weights(&rules, 8);
     let total: f64 = weights.iter().sum();
     let values: Vec<u32> = spawns(&rules, 20_000).iter().flat_map(|c| c.cells.iter().map(|c| c.1)).collect();
     for v in 1..=3u32 {
@@ -348,9 +349,12 @@ fn spawn_distribution_values_follow_exp_minus_mass_over_t() {
         let expect = weights[v as usize - 1] / total;
         assert!((share - expect).abs() < 0.015, "v = {v}: {share} vs {expect}");
     }
-    assert!(values.iter().all(|&v| (1..=8).contains(&v)));
-    // T = 2: the chance of a 1 is e^-0.5 against the rest.
-    assert!((weights[0] - (-0.5f64).exp()).abs() < 1e-12);
+    // α = 1, b = 2: each value is half as likely as the one below it, so every
+    // value brings the same mass on average.
+    for v in 1..8u32 {
+        assert!((weights[v as usize] / weights[v as usize - 1] - 0.5).abs() < 1e-12);
+        assert!((weights[v as usize] * rules.mass(v + 1) - weights[0]).abs() < 1e-12);
+    }
 }
 
 #[test]
@@ -615,24 +619,60 @@ fn opening_survives_a_save_before_its_first_move() {
 }
 
 #[test]
-fn spawn_distribution_mature_draws_start_from_the_shift() {
-    let rules = Rules { mature: 1.0, ..Rules::default() };
+fn spawn_distribution_never_passes_the_boards_top() {
+    let rules = Rules::default();
     let mut rng = Rng::new(9);
-    let clusters: Vec<_> = (0..4000).map(|_| cluster::spawn(&rules, &mut rng, 2)).collect();
-    let values: Vec<u32> = clusters.iter().flat_map(|c| c.cells.iter().map(|d| d.1)).collect();
-    assert!(values.iter().all(|&v| v >= 3), "nothing below the shift");
-    let count = |v: u32| values.iter().filter(|&&x| x == v).count();
-    assert!(count(3) > count(4) && count(4) > count(5), "the same law, lifted");
+    for top in 2..=12u32 {
+        for _ in 0..2000 {
+            let c = cluster::spawn(&rules, &mut rng, top);
+            assert!(c.cells.iter().all(|d| (1..=top).contains(&d.1)), "top {top}: {c:?}");
+        }
+    }
 }
 
 #[test]
-fn spawn_distribution_mature_share_is_about_one_in_five() {
-    let mut rng = Rng::new(10);
+fn spawn_distribution_climbs_with_the_top() {
+    // The share of dice at 4 or more grows as the board's top rises.
     let rules = Rules::default();
-    let n = 20_000;
-    let lifted = (0..n).filter(|_| cluster::spawn(&rules, &mut rng, 4).cells.iter().any(|d| d.1 >= 5)).count();
-    let share = lifted as f64 / n as f64;
-    assert!((share - 0.2).abs() < 0.02, "{share}");
+    let high = |top: u32| {
+        let mut rng = Rng::new(11);
+        let values: Vec<u32> =
+            (0..6000).flat_map(|_| cluster::spawn(&rules, &mut rng, top).cells).map(|d| d.1).collect();
+        values.iter().filter(|&&v| v >= 4).count() as f64 / values.len() as f64
+    };
+    let (at3, at5, at9) = (high(3), high(5), high(9));
+    assert_eq!(at3, 0.0);
+    assert!(at3 < at5 && at5 < at9, "{at3} {at5} {at9}");
+}
+
+#[test]
+fn spawn_distribution_headroom_keeps_spawns_below_the_top() {
+    let rules = Rules { headroom: 2, ..Rules::default() };
+    assert_eq!(cluster::ceiling(&rules, 7), 5);
+    // Never below 2, so the variety rules can hold early on.
+    assert_eq!(cluster::ceiling(&rules, 3), 2);
+    let mut rng = Rng::new(12);
+    assert!((0..2000).all(|_| cluster::spawn(&rules, &mut rng, 7).cells.iter().all(|d| d.1 <= 5)));
+}
+
+#[test]
+fn spawn_distribution_reads_the_boards_top_in_play() {
+    // Starting from a board topped by a 3, no stocked, spawned or replacing
+    // cluster ever passes the board's top as it is when the cluster arrives.
+    let mut board = Board::new(5, 5);
+    board.set(Pos::new(0, 0), Some(Die { value: 3, born: 0 }));
+    let mut g = Game::with_board(Rules::default(), 3, board);
+    assert!(g.slots().iter().flat_map(|c| &c.cells).all(|d| d.1 <= 3));
+    while !g.is_over() {
+        let Some(at) = g.board().positions().find(|&p| g.can_place(0, 0, p)) else { break };
+        let turn = g.place(0, 0, at).unwrap();
+        let top = g.board().dice().map(|(_, d)| d.value).max().unwrap();
+        for step in &turn.steps {
+            if let Step::Spawn { cluster, .. } | Step::Replace { cluster, .. } = step {
+                assert!(cluster.cells.iter().all(|d| d.1 <= top), "top {top}: {cluster:?}");
+            }
+        }
+    }
 }
 
 // Modes
