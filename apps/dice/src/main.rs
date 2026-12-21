@@ -611,10 +611,7 @@ impl App for DiceApp {
     }
 
     fn config_actions(&mut self, ui: &mut engine::egui::Ui) {
-        if ui
-            .add(engine::egui::Button::new("New game").min_size([ui.available_width(), 1.875 * engine::EM].into()))
-            .clicked()
-        {
+        if ui.add(engine::egui::Button::new("New game").min_size([ui.available_width(), 0.0].into())).clicked() {
             self.new_game();
         }
     }

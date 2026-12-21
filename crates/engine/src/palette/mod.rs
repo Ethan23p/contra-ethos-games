@@ -27,7 +27,7 @@ mod roles;
 pub mod spectrum;
 
 pub use chip::chip;
-pub(crate) use controls::controls;
+pub(crate) use controls::{controls, header};
 pub use report::report;
 pub use roles::{Roles, Rule, Tag, Term, Theme};
 

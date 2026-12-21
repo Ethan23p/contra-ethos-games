@@ -99,7 +99,8 @@ pub trait App: 'static {
         true
     }
 
-    /// Extra controls at the top of the panel's option island ("New game", say).
+    /// Extra controls in the panel's global section ("New game", say), drawn
+    /// left to right in the row beside the palette's name.
     fn config_actions(&mut self, _ui: &mut egui::Ui) {}
 
     /// Whether the pinned-cards widget sits at the top of the screen, on the
@@ -158,6 +159,14 @@ struct Dev {
     panel: Panel,
 }
 
+impl Dev {
+    /// Whether a press at `pos` (physical pixels) belongs to the overlay.
+    fn takes(&self, pos: Vec2) -> bool {
+        let at = pos / self.ctx.pixels_per_point();
+        self.panel.takes(&self.ctx, egui::pos2(at.x, at.y))
+    }
+}
+
 struct Runner<A: App> {
     app: A,
     proxy: Option<EventLoopProxy<Graphics>>,
@@ -194,20 +203,18 @@ impl<A: App> Runner<A> {
     fn pointer(&mut self, p: Pointer) {
         let frame = self.frame_info(0.0);
         // The overlay decides on the press itself, from where it was drawn last
-        // frame: an open panel takes every press, a shut one only its button
-        // and pinned widget. egui sees every event either way.
-        let overlay = self.dev.as_ref().is_some_and(|d| {
-            let at = p.pos / d.ctx.pixels_per_point();
-            d.panel.takes(egui::pos2(at.x, at.y))
-        });
+        // frame: it takes the presses that land on it, and the game the rest.
+        // egui sees every event either way.
+        let overlay = self.dev.as_ref().is_some_and(|d| d.takes(p.pos));
         if p.phase == Phase::Down {
             if overlay {
                 return;
             }
             self.owned.push(p.id);
         } else if !self.owned.contains(&p.id) {
-            // Hover moves from the mouse still reach the game, unless over the overlay.
-            if !(p.id == 0 && p.phase == Phase::Move && !overlay) {
+            // Hover moves from the mouse still reach the game, unless over the
+            // overlay or dragging something of the overlay's.
+            if !(p.id == 0 && p.phase == Phase::Move && !overlay && !self.mouse_down) {
                 return;
             }
         }
@@ -374,10 +381,7 @@ impl<A: App> ApplicationHandler<Graphics> for Runner<A> {
             WindowEvent::MouseInput { state: ElementState::Pressed, button: MouseButton::Right, .. } => {
                 let frame = self.frame_info(0.0);
                 let pos = self.mouse;
-                let overlay = self.dev.as_ref().is_some_and(|d| {
-                    let at = pos / d.ctx.pixels_per_point();
-                    d.panel.takes(egui::pos2(at.x, at.y))
-                });
+                let overlay = self.dev.as_ref().is_some_and(|d| d.takes(pos));
                 if !overlay {
                     self.app.input(Input::Secondary(pos), &frame);
                 }
