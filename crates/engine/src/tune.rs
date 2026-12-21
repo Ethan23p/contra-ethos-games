@@ -14,6 +14,9 @@
 //! - otherwise, on a new visit (a fresh tab) with a **device default** set: that;
 //! - otherwise the profile and the current values as they were left.
 //!
+//! A slider moves only on the **active** card, the one last tapped, so a swipe
+//! that scrolls the panel can't change a value (see `slider.rs`).
+//!
 //! Any number of fields can be **pinned**: they stay reachable in a small
 //! floating widget while the panel is shut. The panel's layout lives in
 //! `panel.rs`; the cards and the profile controls are drawn here.
@@ -21,6 +24,7 @@
 use egui::{Color32, RichText, Ui};
 
 use crate::screen::EM;
+use crate::slider::{self, Scale};
 
 /// Height of a touchable row in the panel.
 const ROW: f32 = 1.875 * EM;
@@ -76,6 +80,18 @@ impl<C> Field<C> {
             Control::Int { get, .. } => *get(c) as f64,
             Control::Toggle { get } => *get(c) as u8 as f64,
             Control::Choice { get, .. } => *get(c) as f64,
+        }
+    }
+
+    /// The slider's scale, for the fields that have one.
+    fn scale(&self) -> Option<Scale> {
+        match &self.control {
+            Control::Float { min, max, step, .. } => Some(Scale::new(*min as f64, *max as f64, *step as f64)),
+            Control::Int { min, max, .. } => Some(Scale::new(*min as f64, *max as f64, 1.0)),
+            Control::Choice { options, notched: true, .. } => {
+                Some(Scale::notched(0.0, options.len().saturating_sub(1) as f64))
+            }
+            _ => None,
         }
     }
 
@@ -217,6 +233,10 @@ pub struct Tuner<C: Tunable> {
     pinned: Vec<bool>,
     /// The profile a new visit starts from on this device.
     startup: Option<String>,
+    /// The card whose slider answers, by field id.
+    active: Option<&'static str>,
+    /// Groups folded to their headings.
+    folded: Vec<String>,
     /// How many refinements have ever been started here, saved or not.
     refinements: u32,
     persist: bool,
@@ -266,6 +286,8 @@ impl<C: Tunable> Tuner<C> {
             profiles,
             selected: 0,
             startup: None,
+            active: None,
+            folded: Vec::new(),
             refinements: 0,
             persist: false,
             unsettled: false,
@@ -287,6 +309,9 @@ impl<C: Tunable> Tuner<C> {
     fn store_text(&mut self) -> String {
         let pins: Vec<&str> = self.fields.iter().zip(&self.pinned).filter(|(_, p)| **p).map(|(f, _)| f.id).collect();
         let mut text = format!("pins = {}\nrefinements = {}\n", pins.join(", "), self.refinements);
+        if !self.folded.is_empty() {
+            text += &format!("folded = {}\n", self.folded.join(" | "));
+        }
         if let Some(name) = &self.startup {
             text += &format!("default = {name}\n");
         }
@@ -314,6 +339,7 @@ impl<C: Tunable> Tuner<C> {
                         }
                     }
                 }
+                None if key == "folded" => self.folded = value.split(" | ").map(String::from).collect(),
                 None if key == "default" => self.startup = Some(value.to_string()),
                 None if key == "refinements" => self.refinements = value.parse().unwrap_or(0),
                 None => {}
@@ -417,6 +443,33 @@ impl<C: Tunable> Tuner<C> {
         self.unsettled = true;
     }
 
+    /// Renames the selected profile; a name already taken does nothing.
+    fn rename(&mut self, name: &str) {
+        if self.profiles[self.selected].builtin || self.find(name).is_some() {
+            return;
+        }
+        let old = std::mem::replace(&mut self.profiles[self.selected].name, name.into());
+        if self.startup.as_deref() == Some(old.as_str()) {
+            self.startup = Some(name.into());
+        }
+        self.unsettled = true;
+        self.save();
+    }
+
+    /// Deletes the selected profile and selects Shipped. The current values stay.
+    fn delete(&mut self) {
+        if self.profiles[self.selected].builtin {
+            return;
+        }
+        let gone = self.profiles.remove(self.selected);
+        if self.startup.as_deref() == Some(gone.name.as_str()) {
+            self.startup = None;
+        }
+        self.selected = 0;
+        self.unsettled = true;
+        self.save();
+    }
+
     /// Loads the selected profile's values, all or only the pinned ones.
     fn load(&mut self, only_pinned: bool) {
         let from = &mut self.profiles[self.selected].values;
@@ -450,20 +503,32 @@ impl<C: Tunable> Tuner<C> {
 impl<C: Tunable> Tuner<C> {
     /// The cards, every one or only the pinned, under their group headings.
     fn cards(&mut self, ui: &mut Ui, only_pinned: bool) {
-        let Self { fields, pinned, current, profiles, selected, .. } = self;
+        let Self { fields, pinned, current, profiles, selected, active, folded, .. } = self;
         let profile = &mut profiles[*selected];
         let mut out = CardOut::default();
         let mut group = "";
-        for (field, pin) in fields.iter().zip(pinned.iter_mut()) {
+        let mut fold_changed = false;
+        for (i, (field, pin)) in fields.iter().zip(pinned.iter_mut()).enumerate() {
             if only_pinned && !*pin {
                 continue;
             }
             if !only_pinned && field.group != group {
                 group = field.group;
                 ui.add_space(6.0);
-                ui.label(RichText::new(group.to_uppercase()).small().color(dim()));
+                let at = folded.iter().position(|g| g == group);
+                let count = fields[i..].iter().take_while(|f| f.group == group).count();
+                if heading(ui, group, at.map(|_| count)).clicked() {
+                    match at {
+                        Some(at) => drop(folded.remove(at)),
+                        None => folded.push(group.into()),
+                    }
+                    fold_changed = true;
+                }
             }
-            let card = card(ui, field, current, &profile.name, &mut profile.values, pin);
+            if !only_pinned && folded.iter().any(|g| g == group) {
+                continue;
+            }
+            let card = card(ui, field, current, &profile.name, &mut profile.values, pin, active);
             out.pin_toggled |= card.pin_toggled;
             out.edited |= card.edited;
             out.loaded |= card.loaded;
@@ -472,7 +537,7 @@ impl<C: Tunable> Tuner<C> {
         if out.edited {
             self.edited();
         }
-        if out.pin_toggled {
+        if out.pin_toggled || fold_changed {
             self.save();
         }
     }
@@ -548,7 +613,7 @@ impl<C: Tunable> Config for Tuner<C> {
 
         let label = |p: &Profile<C>| if p.saved { p.name.clone() } else { format!("{} (unsaved)", p.name) };
         let mut pick = self.selected;
-        let mut new = false;
+        let (mut new, mut rename, mut delete) = (false, false, false);
         egui::ComboBox::from_id_salt("config profile")
             .selected_text(label(&self.profiles[self.selected]))
             .width(width)
@@ -562,7 +627,12 @@ impl<C: Tunable> Config for Tuner<C> {
                     }
                     ui.selectable_value(&mut pick, i, text);
                 }
+                ui.separator();
                 new = ui.selectable_label(false, "New profile…").clicked();
+                if !builtin {
+                    rename = ui.selectable_label(false, format!("Rename {name}…")).clicked();
+                    delete = ui.selectable_label(false, format!("Delete {name}…")).clicked();
+                }
             });
         if pick != self.selected {
             self.select(pick);
@@ -574,6 +644,13 @@ impl<C: Tunable> Config for Tuner<C> {
                 self.select(i);
                 self.save();
             }
+        }
+
+        if rename && let Some(name) = ask_name(&name) {
+            self.rename(&name);
+        }
+        if delete && confirm(&format!("Delete the profile \"{name}\"?")) {
+            self.delete();
         }
 
         let done = ["Saved all", "Saved pins"];
@@ -623,8 +700,38 @@ struct CardOut {
     loaded: bool,
 }
 
+/// A group's heading; tap to fold it to this one line or open it again.
+/// `hidden` is how many cards it's hiding while folded.
+fn heading(ui: &mut Ui, group: &str, hidden: Option<usize>) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size([ui.available_width(), ROW].into(), egui::Sense::click());
+    let p = ui.painter();
+    // A chevron: down while open, right while folded.
+    let c = egui::pos2(rect.left() + 0.5 * EM, rect.center().y);
+    let (a, b) = (0.28 * EM, 0.15 * EM);
+    let points = match hidden {
+        None => vec![c + egui::vec2(-a, -b), c + egui::vec2(0.0, b), c + egui::vec2(a, -b)],
+        Some(_) => vec![c + egui::vec2(-b, -a), c + egui::vec2(b, 0.0), c + egui::vec2(-b, a)],
+    };
+    p.line(points, egui::Stroke::new(1.6, dim()));
+    let text = match hidden {
+        None => group.to_uppercase(),
+        Some(n) => format!("{} · {n}", group.to_uppercase()),
+    };
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    p.with_clip_rect(rect).text(
+        egui::pos2(rect.left() + 1.25 * EM, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        text,
+        font,
+        dim(),
+    );
+    response
+}
+
 /// One parameter card: label, then the current value, the selected profile's
 /// value in brackets (tap to use it) and the pin; the control, with its range.
+/// Tapping it makes it the active card, whose slider answers and whose value
+/// can be tapped to type one.
 fn card<C>(
     ui: &mut Ui,
     field: &Field<C>,
@@ -632,11 +739,16 @@ fn card<C>(
     profile: &str,
     values: &mut C,
     pinned: &mut bool,
+    active: &mut Option<&'static str>,
 ) -> CardOut {
     let mut out = CardOut::default();
-    egui::Frame::new().fill(card_fill()).corner_radius(10.0).inner_margin(egui::Margin::symmetric(10, 8)).show(
-        ui,
-        |ui| {
+    let live = *active == Some(field.id);
+    let edge = if live { accent() } else { Color32::TRANSPARENT };
+    let mut typed = false;
+    // The whole card senses the tap that makes it active, under its controls.
+    let tap = ui.scope_builder(egui::UiBuilder::new().id_salt(field.id).sense(egui::Sense::click()), |ui| {
+        let frame = egui::Frame::new().fill(card_fill()).corner_radius(10.0).stroke(egui::Stroke::new(1.5, edge));
+        frame.inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             let value = RichText::new(field.show(field.get(current))).color(accent());
             // The selected profile's value in brackets; tap it to use it.
@@ -656,11 +768,20 @@ fn card<C>(
                         ui.label(bracket.clone()).on_hover_text(format!("Same as {profile}."));
                     }
                 };
+                let mut value_ui = |ui: &mut Ui| {
+                    if live && CAN_TYPE && field.scale().is_some_and(|s| !s.named) {
+                        let text = value.clone().underline();
+                        let button = egui::Button::new(text).frame(false);
+                        typed |= ui.add(button).on_hover_text("Tap to type a value.").clicked();
+                    } else {
+                        ui.label(value.clone());
+                    }
+                };
                 if right_to_left {
                     bracket_ui(ui);
-                    ui.label(value.clone());
+                    value_ui(ui);
                 } else {
-                    ui.label(value.clone());
+                    value_ui(ui);
                     bracket_ui(ui);
                 }
             };
@@ -691,9 +812,17 @@ fn card<C>(
                 ui.horizontal_wrapped(|ui| values(ui, false));
             }
             out.pin_toggled = pin_toggled;
-            out.edited = controls(ui, field, current);
-        },
-    );
+            out.edited = controls(ui, field, current, theirs, live);
+        });
+    });
+    if typed && let Some(v) = ask_value(field, current) {
+        let old = field.get(current);
+        field.set(current, v);
+        out.edited |= field.get(current) != old;
+    }
+    if tap.response.clicked() || out.edited || out.loaded {
+        *active = Some(field.id);
+    }
     ui.add_space(4.0);
     out
 }
@@ -710,141 +839,39 @@ fn text_width(ui: &Ui, text: &RichText) -> f32 {
         .x
 }
 
-/// Whether the player is moving this slider now. egui's slider also snaps its
-/// value to the step just by being drawn, and that mustn't count as an edit.
-fn moved(ui: &Ui, r: &egui::Response) -> bool {
-    let keys = || ui.input(|i| i.key_pressed(egui::Key::ArrowLeft) || i.key_pressed(egui::Key::ArrowRight));
-    r.changed() && (r.interact_pointer_pos().is_some() || (r.has_focus() && keys()))
-}
-
-/// "-", the slider filling the room between, "+". Returns -1, 0 or 1 for the
-/// buttons; `ends` are the range's labels.
-fn stepper(ui: &mut Ui, ends: Option<[&str; 2]>, slider: impl FnOnce(&mut Ui)) -> i32 {
-    let button = |ui: &mut Ui, text: &str| ui.add(egui::Button::new(text).min_size([ROW, ROW].into())).clicked();
-    let end = |ui: &mut Ui, text: &str| ui.label(RichText::new(text).small().color(dim()));
-    let mut by = 0;
-    ui.horizontal(|ui| {
-        by -= button(ui, "-") as i32;
-        if let Some([lo, _]) = ends {
-            end(ui, lo);
-        }
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            by += button(ui, "+") as i32;
-            if let Some([_, hi]) = ends {
-                end(ui, hi);
-            }
-            ui.spacing_mut().slider_width = ui.available_width().max(4.0 * EM);
-            slider(ui);
-        });
-    });
-    by
-}
-
-/// Draws the field's control; true if the player changed the value.
-fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C) -> bool {
+/// Draws the field's control; true if the player changed the value. `theirs`
+/// is the selected profile's value, marked on the slider. A slider answers only
+/// while its card is `live`; buttons, which a scroll can't press, always do.
+fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C, theirs: f64, live: bool) -> bool {
+    let old = field.get(current);
     match &field.control {
-        Control::Float { get, min, max, step } => {
-            let v = get(current);
-            let old = *v;
-            let (lo, hi) = (field.show(*min as f64), field.show(*max as f64));
-            let ends = [&lo, &hi].map(|s| s.split(' ').next().unwrap_or(""));
-            let by = stepper(ui, Some(ends), |ui| {
-                let mut new = *v;
-                let r = ui.add(egui::Slider::new(&mut new, *min..=*max).step_by(*step as f64).show_value(false));
-                if moved(ui, &r) {
-                    *v = new;
-                }
-            });
-            if by != 0 {
-                *v = (((*v + by as f32 * step) / step).round() * step).clamp(*min, *max);
-            }
-            *v != old
-        }
-        Control::Int { get, min, max } => {
-            let v = get(current);
-            let old = *v;
-            let (lo, hi) = (min.to_string(), max.to_string());
-            let by = stepper(ui, Some([&lo, &hi]), |ui| {
-                let mut new = *v;
-                let r = ui.add(egui::Slider::new(&mut new, *min..=*max).show_value(false));
-                if moved(ui, &r) {
-                    *v = new;
-                }
-            });
-            if by != 0 {
-                *v = (*v + by).clamp(*min, *max);
-            }
-            *v != old
-        }
         Control::Toggle { get } => {
             let v = get(current);
-            let old = *v;
             ui.horizontal(|ui| {
                 ui.selectable_value(v, false, "Off");
                 ui.selectable_value(v, true, "On");
             });
-            *v != old
         }
-        Control::Choice { get, options, notched: true } => {
+        Control::Choice { get, options, notched: false } => {
             let v = get(current);
-            let old = *v;
-            let last = options.len().saturating_sub(1);
-            let by = stepper(ui, None, |ui| {
-                notched(ui, v, last, ui.available_width().max(4.0 * EM));
-            });
-            *v = v.saturating_add_signed(by as isize).min(last);
-            *v != old
-        }
-        Control::Choice { get, options, .. } => {
-            let v = get(current);
-            let old = *v;
             ui.horizontal_wrapped(|ui| {
                 for (i, option) in options.iter().enumerate() {
                     ui.selectable_value(v, i, *option);
                 }
             });
-            *v != old
+        }
+        _ => {
+            let Some(scale) = field.scale() else { return false };
+            let ends = [scale.min, scale.max].map(|v| match scale.named {
+                true => String::new(),
+                false => field.show(v).split(' ').next().unwrap_or("").to_string(),
+            });
+            if let Some(v) = slider::show(ui, &scale, old, theirs, &ends, live) {
+                field.set(current, v);
+            }
         }
     }
-}
-
-/// A slider with a notch per step, 0 to `last`: tap or drag anywhere on it
-/// and the knob snaps to the nearest notch. Notches up to the knob are lit.
-fn notched(ui: &mut Ui, v: &mut usize, last: usize, width: f32) -> egui::Response {
-    let (rect, mut response) = ui.allocate_exact_size([width, ROW].into(), egui::Sense::click_and_drag());
-    let knob_r = 0.5 * EM;
-    let (left, right) = (rect.left() + knob_r, rect.right() - knob_r);
-    let at = |i: usize| if last == 0 { left } else { left + (right - left) * i as f32 / last as f32 };
-    if let Some(p) = response.interact_pointer_pos()
-        && last > 0
-    {
-        let t = ((p.x - left) / (right - left)).clamp(0.0, 1.0);
-        let i = (t * last as f32).round() as usize;
-        if i != *v {
-            *v = i;
-            response.mark_changed();
-        }
-    }
-    *v = (*v).min(last);
-
-    let p = ui.painter();
-    let y = rect.center().y;
-    let rail = ui.spacing().slider_rail_height;
-    let off = crate::palette::egui_color(crate::palette::role::LINE, 1.0);
-    p.rect_filled(egui::Rect::from_min_max([left, y - rail / 2.0].into(), [right, y + rail / 2.0].into()), rail, off);
-    p.rect_filled(
-        egui::Rect::from_min_max([left, y - rail / 2.0].into(), [at(*v), y + rail / 2.0].into()),
-        rail,
-        accent(),
-    );
-    for i in 0..=last {
-        let lit = i <= *v;
-        p.circle_filled([at(i), y].into(), 0.25 * EM, if lit { accent() } else { dim() });
-    }
-    let knob = if response.dragged() || response.hovered() { knob_r * 1.1 } else { knob_r };
-    p.circle_filled([at(*v), y].into(), knob, crate::palette::egui_color(crate::palette::role::TEXT, 1.0));
-    p.circle_filled([at(*v), y].into(), knob * 0.45, accent());
-    response
+    field.get(current) != old
 }
 
 /// A thumbtack: filled when pinned.
@@ -863,17 +890,40 @@ fn pin_button(ui: &mut Ui, pinned: bool) -> egui::Response {
     response.on_hover_text(if pinned { "Unpin" } else { "Pin" })
 }
 
-/// A name for a new profile. On the web the canvas can't raise a phone's
-/// keyboard, so this asks with the browser's own prompt.
-fn ask_name(suggested: &str) -> Option<String> {
+/// Whether values can be typed: only the browser has a prompt to type in.
+const CAN_TYPE: bool = cfg!(target_arch = "wasm32");
+
+/// Asks for a line of text. On the web the canvas can't raise a phone's
+/// keyboard, so this asks with the browser's own prompt; natively there's
+/// nothing to ask with.
+fn prompt(_message: &str, _suggested: &str) -> Option<String> {
     #[cfg(target_arch = "wasm32")]
-    {
-        let name = web_sys::window()?.prompt_with_message_and_default("Profile name", suggested).ok()??;
-        let name = name.trim().replace(['[', ']', '\n'], "");
-        (!name.is_empty()).then_some(name)
-    }
+    return web_sys::window()?.prompt_with_message_and_default(_message, _suggested).ok()?;
     #[cfg(not(target_arch = "wasm32"))]
-    Some(suggested.to_string())
+    None
+}
+
+/// A name for a profile; natively, the one suggested.
+fn ask_name(suggested: &str) -> Option<String> {
+    if !CAN_TYPE {
+        return Some(suggested.to_string());
+    }
+    let name = prompt("Profile name", suggested)?.trim().replace(['[', ']', '\n'], "");
+    (!name.is_empty()).then_some(name)
+}
+
+/// A typed value for `field`; anything that isn't a number is ignored.
+fn ask_value<C>(field: &Field<C>, current: &mut C) -> Option<f64> {
+    let scale = field.scale()?;
+    let message = format!("{} ({} to {})", field.label, field.show(scale.min), field.show(scale.max));
+    prompt(&message, &field.text(current))?.trim().replace(',', ".").parse().ok()
+}
+
+fn confirm(_message: &str) -> bool {
+    #[cfg(target_arch = "wasm32")]
+    return web_sys::window().is_some_and(|w| w.confirm_with_message(_message).unwrap_or(false));
+    #[cfg(not(target_arch = "wasm32"))]
+    true
 }
 
 fn values_text<C>(fields: &[Field<C>], c: &mut C) -> String {
@@ -1159,5 +1209,33 @@ mod tests {
         assert_eq!(name(&reload(&mut t, "a", true)), "Fast");
         assert_eq!(reload(&mut t, "a", true).current.speed, 9.0);
         assert_eq!(reload(&mut t, "a", false).current.speed, 2.0, "a reload isn't a new visit");
+    }
+
+    #[test]
+    fn folded_groups_and_renames_are_kept() {
+        let mut t = Tuner::<Config>::unsaved();
+        t.folded = vec!["Restitution (off: by mass, the keep)".into(), "Board".into()];
+        edit(&mut t, 2.0);
+        t.keep(false);
+        t.startup = Some("refinements 1".into());
+        t.rename("Fast");
+        assert_eq!(name(&t), "refinements 1", "Fast is taken");
+        t.rename("Slow");
+        let back = reload(&mut t, "a", false);
+        assert_eq!((name(&back), back.startup.as_deref()), ("Slow", Some("Slow")));
+        assert_eq!(back.folded, t.folded);
+    }
+
+    #[test]
+    fn deleting_a_profile_keeps_the_current_values() {
+        let mut t = Tuner::<Config>::unsaved();
+        t.delete();
+        assert_eq!(name(&t), "Shipped", "built-ins can't go");
+        edit(&mut t, 2.0);
+        t.keep(false);
+        t.startup = Some("refinements 1".into());
+        t.delete();
+        assert_eq!((name(&t), t.current.speed, t.startup.as_deref()), ("Shipped", 2.0, None));
+        assert!(t.find("refinements 1").is_none());
     }
 }
