@@ -74,11 +74,12 @@ pub struct Rules {
     /// Spawn distribution: the largest cluster drawn (1 to 3). Larger sizes'
     /// weights are dropped.
     pub largest: usize,
-    /// Spawn distribution: α in P(v) ∝ mass(v)^(−α). Lower lets high values
-    /// through more often; at 1 each value brings the same mass on average.
+    /// Spawn distribution: α in P(v) ∝ mass(v)^(−α). At 0 every value
+    /// is equally likely; at 1 each is 1/b as likely as the one below it.
     pub exponent: f64,
     /// Spawn distribution: how far below the board's largest value spawns stop.
-    /// 0 lets a spawn match the largest die but never pass it.
+    /// 0 lets a spawn match the largest die but never pass it; the limit is
+    /// never below 2.
     pub headroom: u32,
     /// Spawn distribution, variety: no value repeats within a cluster.
     pub no_repeat: bool,
@@ -99,12 +100,12 @@ impl Default for Rules {
             height: 5,
             base: 2.0,
             threshold: 3,
-            score_per_mass: 10.0,
+            score_per_mass: 8.0,
             gravity: None,
             size_weights: [40.0, 35.0, 25.0],
             largest: 3,
-            exponent: 1.0,
-            headroom: 0,
+            exponent: 0.15,
+            headroom: 1,
             no_repeat: true,
             one_pair: true,
             slots: 2,

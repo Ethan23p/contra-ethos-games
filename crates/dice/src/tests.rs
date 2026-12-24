@@ -130,8 +130,8 @@ fn yield_releases_n_mass_minus_the_merged_mass() {
     let rows = [". . . . .", "2 2 . . .", "2 . . . .", "2 . . . .", ". . . . ."];
     let mut g = game(Rules::default(), &rows, single(2));
     let turn = g.place(0, 0, Pos::new(1, 2)).unwrap();
-    assert_eq!(turn.score, 60.0, "released mass × 10");
-    assert_eq!(g.score(), 60.0);
+    assert_eq!(turn.score, 48.0, "released mass × 8");
+    assert_eq!(g.score(), 48.0);
 }
 
 #[test]
@@ -228,7 +228,7 @@ fn settling_chains_to_a_fixed_point() {
     assert_eq!(gens[1][0].die.value, 3);
     assert_eq!(value_at(&g, 2, 0), Some(3));
     assert_eq!(g.board().dice().count(), 1);
-    assert_eq!(turn.score, 10.0 + 20.0);
+    assert_eq!(turn.score, 8.0 + 16.0);
 }
 
 #[test]
@@ -339,8 +339,8 @@ fn spawn_distribution_shapes_are_uniform_up_to_rotation() {
 
 #[test]
 fn spawn_distribution_values_follow_a_power_law_in_mass() {
-    // Independent rolls: the variety rules off.
-    let rules = Rules { no_repeat: false, one_pair: false, ..Rules::default() };
+    // Independent rolls: the variety rules off. α = 1 makes the law easy to read.
+    let rules = Rules { exponent: 1.0, headroom: 0, no_repeat: false, one_pair: false, ..Rules::default() };
     let weights = value_weights(&rules, 8);
     let total: f64 = weights.iter().sum();
     let values: Vec<u32> = spawns(&rules, 20_000).iter().flat_map(|c| c.cells.iter().map(|c| c.1)).collect();

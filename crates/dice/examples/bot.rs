@@ -1,5 +1,5 @@
 //! A greedy bot playing whole games, for tuning the spawn rules:
-//! `cargo run --release -p dice --example bot -- exponent=1 headroom=0`. Each turn it takes
+//! `cargo run --release -p dice --example bot -- exponent=0.15 headroom=1`. Each turn it takes
 //! the placement that scores most, then the one that leaves the fewest dice.
 
 use dice::{Game, Pos, Rules, Step};

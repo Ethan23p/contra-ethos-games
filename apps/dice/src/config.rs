@@ -125,9 +125,9 @@ impl Default for Config {
             die_size: 0.92,
             die_corner: 0.16,
             pip_size: 0.125,
-            board_pad: 1.0,
+            board_pad: 0.5,
             staging_min: 10.0,
-            slot_pad: 1.0,
+            slot_pad: 0.25,
         }
     }
 }

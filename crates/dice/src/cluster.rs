@@ -85,8 +85,8 @@ pub fn ceiling(rules: &Rules, top: u32) -> u32 {
 }
 
 /// The spawn distribution, a power law in mass: P(v) ∝ mass(v)^(−α) for v in
-/// 1..=ceiling, as weights indexed by v − 1. At α = 1 every value up to the
-/// ceiling brings the same mass on average, so supply climbs with the board.
+/// 1..=ceiling, as weights indexed by v − 1. The average climbs with the
+/// ceiling when α is near 0; from about 1 up, low values dominate and it stalls.
 pub fn value_weights(rules: &Rules, top: u32) -> Vec<f64> {
     (1..=ceiling(rules, top)).map(|v| rules.mass(v).powf(-rules.exponent)).collect()
 }
