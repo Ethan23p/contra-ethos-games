@@ -504,6 +504,9 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let args: Vec<String> = std::env::args().collect();
+        if engine::tune::diff_command::<Config>(&args) {
+            return;
+        }
         if let Some(i) = args.iter().position(|a| a == "--snapshot-goo") {
             // Close up: a bonded trio merging, a tethered pair, and the peak.
             let path = args.get(i + 1).map_or("goo.png", String::as_str).to_string();

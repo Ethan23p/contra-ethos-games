@@ -84,11 +84,12 @@ pub fn ceiling(rules: &Rules, top: u32) -> u32 {
     top.saturating_sub(rules.headroom).max(2)
 }
 
-/// The spawn distribution, a power law in mass: P(v) ∝ mass(v)^(−α) for v in
-/// 1..=ceiling, as weights indexed by v − 1. The average climbs with the
-/// ceiling when α is near 0; from about 1 up, low values dominate and it stalls.
+/// The spawn distribution, P(v) ∝ r^(v−1) for v in 1..=ceiling, as weights
+/// indexed by v − 1. (That's a power law in mass, whose exponent is −log_b r.)
+/// The average climbs with the ceiling when r is near 1; from about a half
+/// down, low values dominate and it stalls.
 pub fn value_weights(rules: &Rules, top: u32) -> Vec<f64> {
-    (1..=ceiling(rules, top)).map(|v| rules.mass(v).powf(-rules.exponent)).collect()
+    (0..ceiling(rules, top)).map(|step| rules.value_ratio.powi(step as i32)).collect()
 }
 
 fn roll_values(rules: &Rules, rng: &mut Rng, size: usize, top: u32) -> Vec<u32> {

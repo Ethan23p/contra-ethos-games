@@ -74,9 +74,10 @@ pub struct Rules {
     /// Spawn distribution: the largest cluster drawn (1 to 3). Larger sizes'
     /// weights are dropped.
     pub largest: usize,
-    /// Spawn distribution: α in P(v) ∝ mass(v)^(−α). At 0 every value
-    /// is equally likely; at 1 each is 1/b as likely as the one below it.
-    pub exponent: f64,
+    /// Spawn distribution: how likely each value is next to the one below it,
+    /// r in P(v) ∝ r^(v−1). At 1 every value is equally likely; past 1, higher
+    /// values come more often than lower ones.
+    pub value_ratio: f64,
     /// Spawn distribution: how far below the board's largest value spawns stop.
     /// 0 lets a spawn match the largest die but never pass it; the limit is
     /// never below 2.
@@ -104,7 +105,7 @@ impl Default for Rules {
             gravity: None,
             size_weights: [40.0, 35.0, 25.0],
             largest: 3,
-            exponent: 0.15,
+            value_ratio: 0.9,
             headroom: 1,
             no_repeat: true,
             one_pair: true,
@@ -131,8 +132,8 @@ impl Rules {
         (self.width, self.height, self.slots) != (other.width, other.height, other.slots)
     }
 
-    /// Mass law: mass(v) = b^(v−1). Scoring, spawn rarity and animation weight
-    /// all read from this one function.
+    /// Mass law: mass(v) = b^(v−1). Scoring and animation weight both read
+    /// from this one function.
     pub fn mass(&self, value: u32) -> f64 {
         self.base.powi(value as i32 - 1)
     }

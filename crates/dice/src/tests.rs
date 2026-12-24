@@ -338,22 +338,20 @@ fn spawn_distribution_shapes_are_uniform_up_to_rotation() {
 }
 
 #[test]
-fn spawn_distribution_values_follow_a_power_law_in_mass() {
-    // Independent rolls: the variety rules off. α = 1 makes the law easy to read.
-    let rules = Rules { exponent: 1.0, headroom: 0, no_repeat: false, one_pair: false, ..Rules::default() };
-    let weights = value_weights(&rules, 8);
-    let total: f64 = weights.iter().sum();
-    let values: Vec<u32> = spawns(&rules, 20_000).iter().flat_map(|c| c.cells.iter().map(|c| c.1)).collect();
-    for v in 1..=3u32 {
-        let share = values.iter().filter(|&&x| x == v).count() as f64 / values.len() as f64;
-        let expect = weights[v as usize - 1] / total;
-        assert!((share - expect).abs() < 0.015, "v = {v}: {share} vs {expect}");
-    }
-    // α = 1, b = 2: each value is half as likely as the one below it, so every
-    // value brings the same mass on average.
-    for v in 1..8u32 {
-        assert!((weights[v as usize] / weights[v as usize - 1] - 0.5).abs() < 1e-12);
-        assert!((weights[v as usize] * rules.mass(v + 1) - weights[0]).abs() < 1e-12);
+fn spawn_distribution_each_value_is_ratio_times_the_one_below() {
+    // Falling, level and rising; independent rolls, with the variety rules off.
+    for value_ratio in [0.5, 0.9, 1.0, 1.2] {
+        let rules = Rules { value_ratio, headroom: 0, no_repeat: false, one_pair: false, ..Rules::default() };
+        let weights = value_weights(&rules, 8);
+        assert_eq!(weights.len(), 8);
+        assert!(weights.windows(2).all(|w| (w[1] / w[0] - value_ratio).abs() < 1e-12));
+        let total: f64 = weights.iter().sum();
+        let values: Vec<u32> = spawns(&rules, 20_000).iter().flat_map(|c| c.cells.iter().map(|c| c.1)).collect();
+        for (v, weight) in (1..).zip(&weights) {
+            let share = values.iter().filter(|&&x| x == v).count() as f64 / values.len() as f64;
+            let expect = weight / total;
+            assert!((share - expect).abs() < 0.015, "r = {value_ratio}, v = {v}: {share} vs {expect}");
+        }
     }
 }
 

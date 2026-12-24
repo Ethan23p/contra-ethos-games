@@ -666,6 +666,9 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let args: Vec<String> = std::env::args().collect();
+        if engine::tune::diff_command::<Config>(&args) {
+            return;
+        }
         let path = |i: usize| args.get(i + 1).map_or("snapshot.png", String::as_str).to_string();
         if let Some(i) = args.iter().position(|a| a == "--snapshot") {
             let mut app = scripted();

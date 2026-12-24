@@ -1,5 +1,6 @@
 //! Every tunable: the rules (one field per spec constant) and the feel.
-//! `Default` holds the shipped values; paste Ethan's "Copy values" here.
+//! `Default` holds the shipped values; to ship Ethan's "Copy values",
+//! run `cargo run -q -p dice-app -- --diff <file>` to see what differs.
 
 use dice::{Dir, Mode, Rules, Survivor};
 use engine::{Schema, Tunable};
@@ -16,7 +17,8 @@ pub struct Config {
     pub weight_1: f32,
     pub weight_2: f32,
     pub weight_3: f32,
-    pub exponent: f32,
+    /// Percent: how likely each value is next to the one below it.
+    pub value_ratio: f32,
     pub headroom: i32,
     pub no_repeat: bool,
     pub one_pair: bool,
@@ -86,7 +88,7 @@ impl Default for Config {
             weight_1: rules.size_weights[0] as f32,
             weight_2: rules.size_weights[1] as f32,
             weight_3: rules.size_weights[2] as f32,
-            exponent: rules.exponent as f32,
+            value_ratio: (rules.value_ratio * 100.0) as f32,
             headroom: rules.headroom as i32,
             no_repeat: rules.no_repeat,
             one_pair: rules.one_pair,
@@ -153,7 +155,9 @@ impl Tunable for Config {
             .float("weight_1", "Weight: 1 die", "", 0.0..=100.0, 1.0, |c| &mut c.weight_1)
             .float("weight_2", "Weight: 2 dice", "", 0.0..=100.0, 1.0, |c| &mut c.weight_2)
             .float("weight_3", "Weight: 3 dice", "", 0.0..=100.0, 1.0, |c| &mut c.weight_3)
-            .float("exponent", "Rarity exponent α (lower: more high values)", "", 0.0..=4.0, 0.05, |c| &mut c.exponent)
+            .float("value_ratio", "Each value is this likely next to the one below", "%", 10.0..=150.0, 1.0, |c| {
+                &mut c.value_ratio
+            })
             .int("headroom", "Values below the board's top", "", 0..=10, |c| &mut c.headroom)
             .toggle("no_repeat", "No repeated value in a cluster", |c| &mut c.no_repeat)
             .toggle("one_pair", "3 dice: exactly one pair", |c| &mut c.one_pair);
@@ -236,7 +240,7 @@ impl Config {
             threshold: threshold.max(1) as usize,
             score_per_mass: self.score_per_mass as f64,
             size_weights: [self.weight_1 as f64, self.weight_2 as f64, self.weight_3 as f64],
-            exponent: self.exponent as f64,
+            value_ratio: self.value_ratio as f64 / 100.0,
             headroom: self.headroom.max(0) as u32,
             no_repeat: self.no_repeat,
             one_pair: self.one_pair,
