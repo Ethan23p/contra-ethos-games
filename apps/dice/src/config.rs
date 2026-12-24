@@ -1,5 +1,6 @@
 //! Every tunable: the rules (one field per spec constant) and the feel.
-//! `Default` holds the shipped values; paste Ethan's "Copy values" here.
+//! `Default` holds the shipped values; to ship Ethan's "Copy values",
+//! run `cargo run -q -p dice-app -- --diff <file>` to see what differs.
 
 use dice::{Dir, Mode, Rules, Survivor};
 use engine::{Schema, Tunable};
@@ -13,14 +14,18 @@ pub struct Config {
     pub base: f32,
     pub threshold: i32,
     pub score_per_mass: f32,
-    pub weight_1: f32,
-    pub weight_2: f32,
-    pub weight_3: f32,
-    pub exponent: f32,
+    pub cluster_size: f32,
+    // These are percentages.
+    pub size_variety: f32,
+    pub uniformity: f32,
+    /// How likely each value is next to the one below it.
+    pub value_ratio: f32,
+    pub board_match: f32,
     pub headroom: i32,
     pub no_repeat: bool,
     pub one_pair: bool,
     pub slots: i32,
+    pub distinct_slots: bool,
     pub oldest: bool,
 
     // Weight: durations and intensities scale with mass^this.
@@ -83,14 +88,16 @@ impl Default for Config {
             base: rules.base as f32,
             threshold: rules.threshold as i32,
             score_per_mass: rules.score_per_mass as f32,
-            weight_1: rules.size_weights[0] as f32,
-            weight_2: rules.size_weights[1] as f32,
-            weight_3: rules.size_weights[2] as f32,
-            exponent: rules.exponent as f32,
+            cluster_size: rules.cluster_size as f32,
+            size_variety: (rules.size_variety * 100.0) as f32,
+            uniformity: (rules.uniformity * 100.0) as f32,
+            value_ratio: (rules.value_ratio * 100.0) as f32,
+            board_match: (rules.board_match * 100.0) as f32,
             headroom: rules.headroom as i32,
             no_repeat: rules.no_repeat,
             one_pair: rules.one_pair,
             slots: rules.slots as i32,
+            distinct_slots: rules.distinct_slots,
             oldest: false,
 
             mass_exponent: 0.5,
@@ -125,9 +132,9 @@ impl Default for Config {
             die_size: 0.92,
             die_corner: 0.16,
             pip_size: 0.125,
-            board_pad: 1.0,
+            board_pad: 0.5,
             staging_min: 10.0,
-            slot_pad: 1.0,
+            slot_pad: 0.25,
         }
     }
 }
@@ -147,16 +154,23 @@ impl Tunable for Config {
             .float("base", "Mass base b", "×", 1.1..=6.0, 0.1, |c| &mut c.base)
             .int("threshold", "Merge threshold m", "dice", 2..=8, |c| &mut c.threshold)
             .float("score_per_mass", "Score per mass", "", 0.0..=100.0, 1.0, |c| &mut c.score_per_mass)
-            .toggle("oldest", "Merge into the oldest die (experiment)", |c| &mut c.oldest)
-            .int("slots", "Slots on offer (restarts)", "", 1..=5, |c| &mut c.slots);
+            .toggle("oldest", "Merge into the oldest die (experiment)", |c| &mut c.oldest);
+        s.group("Staging").int("slots", "Pieces staged", "", 1..=12, |c| &mut c.slots).toggle(
+            "distinct_slots",
+            "Each staged piece leads with a different value",
+            |c| &mut c.distinct_slots,
+        );
         s.group("Spawn")
-            .float("weight_1", "Weight: 1 die", "", 0.0..=100.0, 1.0, |c| &mut c.weight_1)
-            .float("weight_2", "Weight: 2 dice", "", 0.0..=100.0, 1.0, |c| &mut c.weight_2)
-            .float("weight_3", "Weight: 3 dice", "", 0.0..=100.0, 1.0, |c| &mut c.weight_3)
-            .float("exponent", "Rarity exponent α (lower: more high values)", "", 0.0..=4.0, 0.05, |c| &mut c.exponent)
+            .float("cluster_size", "Average cluster size", "dice", 1.0..=3.0, 0.05, |c| &mut c.cluster_size)
+            .float("size_variety", "Cluster size variety", "%", 0.0..=100.0, 1.0, |c| &mut c.size_variety)
+            .float("uniformity", "Clusters that are all one value", "%", 0.0..=100.0, 1.0, |c| &mut c.uniformity)
+            .float("value_ratio", "Each value is this likely next to the one below", "%", 10.0..=150.0, 1.0, |c| {
+                &mut c.value_ratio
+            })
+            .float("board_match", "Pulls match the board's mix", "%", 0.0..=100.0, 1.0, |c| &mut c.board_match)
             .int("headroom", "Values below the board's top", "", 0..=10, |c| &mut c.headroom)
-            .toggle("no_repeat", "No repeated value in a cluster", |c| &mut c.no_repeat)
-            .toggle("one_pair", "3 dice: exactly one pair", |c| &mut c.one_pair);
+            .toggle("no_repeat", "No repeated value (unless all one value)", |c| &mut c.no_repeat)
+            .toggle("one_pair", "3 dice: exactly one pair (unless all one value)", |c| &mut c.one_pair);
         // Durations scale with the dice's mass, which grows exponentially with
         // value, so one ratio caps them all: without it a value-12 piece would
         // take over a second to turn.
@@ -235,12 +249,16 @@ impl Config {
             base: self.base as f64,
             threshold: threshold.max(1) as usize,
             score_per_mass: self.score_per_mass as f64,
-            size_weights: [self.weight_1 as f64, self.weight_2 as f64, self.weight_3 as f64],
-            exponent: self.exponent as f64,
+            cluster_size: self.cluster_size as f64,
+            size_variety: self.size_variety as f64 / 100.0,
+            uniformity: self.uniformity as f64 / 100.0,
+            value_ratio: self.value_ratio as f64 / 100.0,
+            board_match: self.board_match as f64 / 100.0,
             headroom: self.headroom.max(0) as u32,
             no_repeat: self.no_repeat,
             one_pair: self.one_pair,
-            slots: self.slots as usize,
+            slots: self.slots.max(1) as usize,
+            distinct_slots: self.distinct_slots,
             survivor: if self.oldest { Survivor::Oldest } else { Survivor::Youngest },
         }
     }

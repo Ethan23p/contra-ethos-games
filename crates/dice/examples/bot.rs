@@ -1,5 +1,5 @@
 //! A greedy bot playing whole games, for tuning the spawn rules:
-//! `cargo run --release -p dice --example bot -- exponent=1 headroom=0`. Each turn it takes
+//! `cargo run --release -p dice --example bot -- value_ratio=0.9 headroom=1`. Each turn it takes
 //! the placement that scores most, then the one that leaves the fewest dice.
 
 use dice::{Game, Pos, Rules, Step};
@@ -33,7 +33,13 @@ fn main() {
         let Some((k, v)) = arg.split_once('=') else { continue };
         let v: f64 = v.parse().expect("number");
         match k {
-            "exponent" => r.exponent = v,
+            "value_ratio" => r.value_ratio = v,
+            "board_match" => r.board_match = v,
+            "uniformity" => r.uniformity = v,
+            "cluster_size" => r.cluster_size = v,
+            "size_variety" => r.size_variety = v,
+            "slots" => r.slots = v as usize,
+            "distinct_slots" => r.distinct_slots = v != 0.0,
             "headroom" => r.headroom = v as u32,
             _ => panic!("unknown rule {k}"),
         }

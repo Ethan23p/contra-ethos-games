@@ -40,8 +40,6 @@ const BOARD_CENTER: Vec2 = Vec2::new(0.0, -15.0);
 const BOARD_PAD: f32 = 1.5;
 /// The gap between cells, in world units.
 pub const GAP: f32 = 0.75;
-/// A cluster spans at most this many cells, in any rotation.
-const CLUSTER_SPAN: f32 = 3.0;
 
 /// A die's face: the palette's piece colours in order of value, wrapping past
 /// the end of the sequence.
@@ -194,13 +192,53 @@ impl Staging {
     }
 }
 
+/// Slots in rows, each the same size, the last row centred.
+struct Grid {
+    slots: usize,
+    columns: usize,
+    area: Vec2,
+}
+
+impl Grid {
+    /// The number of columns that gives each piece the most room.
+    fn fit(slots: usize, area: Vec2, pad: f32) -> Self {
+        let slots = slots.max(1);
+        let grids = (1..=slots).rev().map(|columns| Self { slots, columns, area });
+        grids.max_by(|a, b| a.inner(pad).total_cmp(&b.inner(pad))).unwrap()
+    }
+
+    fn rows(&self) -> usize {
+        self.slots.div_ceil(self.columns)
+    }
+
+    fn slot(&self) -> Vec2 {
+        self.area / Vec2::new(self.columns as f32, self.rows() as f32)
+    }
+
+    /// The side of the square a piece may turn in, inside the slot's padding.
+    /// The padding gives way before the piece does.
+    fn inner(&self, pad: f32) -> f32 {
+        let side = self.slot().min_element();
+        (side - 2.0 * pad).max(side * 0.6)
+    }
+
+    /// A slot's middle, from the area's top left.
+    fn center(&self, i: usize) -> Vec2 {
+        let (row, column) = (i / self.columns, i % self.columns);
+        let in_row = (self.slots - row * self.columns).min(self.columns);
+        let indent = (self.columns - in_row) as f32 * 0.5;
+        (Vec2::new(column as f32 + indent, row as f32) + 0.5) * self.slot()
+    }
+}
+
 impl Hud {
     /// Height of the score band at the top, in ems.
     const BAND: f32 = 5.5;
     /// Room for the hint line at the bottom, in ems.
     const HINT: f32 = 2.0;
 
-    pub fn new(screen: Screen, slots: usize, board: &Layout, c: &Config) -> Self {
+    /// `span`: the most cells a staged cluster can span.
+    pub fn new(screen: Screen, slots: usize, span: usize, board: &Layout, c: &Config) -> Self {
         let board_pitch = board.pitch;
         let top = screen.em(Self::BAND);
         let pad = screen.em(c.board_pad);
@@ -213,18 +251,19 @@ impl Hud {
         let shown = extent * (room / extent).min_element().max(screen.em(4.0) / extent.max_element());
         let view = View::fit_area(extent, BOARD_CENTER, Vec2::new((screen.size.x - shown.x) * 0.5, top), shown);
 
-        // Slots split a square board's width, from just under the board to the hint.
+        // The slots tile the space from just under the board to the hint, as
+        // wide as a square board or, if that makes the pieces bigger, the screen.
         let stage_top = top + shown.y + pad.min(screen.em(1.0));
-        let stage = Vec2::new(side, (floor - stage_top).max(0.0));
-        let n = slots.max(1) as f32;
-        let slot = Vec2::new(stage.x / n, stage.y);
-        let inner = (slot - Vec2::splat(2.0 * screen.em(c.slot_pad))).max(Vec2::ZERO);
-        let left = (screen.size.x - side) * 0.5;
-        let centers = (0..slots)
-            .map(|i| view.to_world(Vec2::new(left + (i as f32 + 0.5) * slot.x, stage_top + stage.y * 0.5)))
-            .collect();
-        let pitch = (inner.min_element() / CLUSTER_SPAN / view.scale).min(board_pitch);
-        let staging = Staging { centers, half: slot * 0.5 / view.scale, pitch };
+        let height = (floor - stage_top).max(0.0);
+        let slot_pad = screen.em(c.slot_pad);
+        let fit = |width: f32| Grid::fit(slots, Vec2::new(width, height), slot_pad);
+        let (narrow, wide) = (fit(side), fit(screen.size.x - 2.0 * pad));
+        let most = board_pitch * view.scale;
+        let pitch = |g: &Grid| (g.inner(slot_pad) / span as f32).min(most);
+        let grid = if pitch(&wide) > pitch(&narrow) + 0.5 { wide } else { narrow };
+        let origin = Vec2::new((screen.size.x - grid.area.x) * 0.5, stage_top);
+        let centers = (0..slots).map(|i| view.to_world(origin + grid.center(i))).collect();
+        let staging = Staging { centers, half: grid.slot() * 0.5 / view.scale, pitch: pitch(&grid) / view.scale };
         Self { screen, view, staging }
     }
 
@@ -258,5 +297,34 @@ impl Hud {
         s.text(c + Vec2::new(0.0, sc.em(0.2)), sc.em(2.2), &format!("{}", score.round()), rgb(ACCENT));
         s.text(c + Vec2::new(0.0, sc.em(2.9)), sc.em(0.8), "TAP TO PLAY AGAIN", rgb(DIM));
         s.view = self.view;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staged_pieces_fill_the_space_without_overlapping() {
+        let c = Config::default();
+        for size in [Vec2::new(360.0, 640.0), Vec2::new(375.0, 812.0), Vec2::new(1280.0, 720.0)] {
+            for (slots, w, h) in (1..=12).flat_map(|n| [(n, 5, 5), (n, 4, 7), (n, 4, 4)]) {
+                let screen = Screen::new(size, 1.0);
+                let hud = Hud::new(screen, slots, 3, &Layout::new(w, h), &c);
+                let (st, view) = (&hud.staging, &hud.view);
+                let at = format!("{slots} on {size}, board {w} x {h}");
+                assert_eq!(st.centers.len(), slots);
+                assert!(st.pitch * view.scale >= 14.0, "{at}: dice {} px apart", st.pitch * view.scale);
+                assert!(st.pitch * 3.0 <= 2.0 * st.half.min_element() + 0.01, "{at}: pieces stay in their slots");
+                for (i, &a) in st.centers.iter().enumerate() {
+                    let (lo, hi) = (view.to_screen(a - st.half), view.to_screen(a + st.half));
+                    assert!(lo.min_element() > -0.1 && hi.x < size.x + 0.1 && hi.y < size.y + 0.1, "{at}: on screen");
+                    assert_eq!(st.slot_at(a), Some(i), "{at}");
+                    for &b in &st.centers[..i] {
+                        assert!(((a - b).abs() / st.half).max_element() > 1.99, "{at}: no overlap");
+                    }
+                }
+            }
+        }
     }
 }

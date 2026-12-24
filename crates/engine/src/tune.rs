@@ -300,6 +300,56 @@ impl<C: Tunable> Tuner<C> {
         values_text(&self.fields, &mut self.current)
     }
 
+    /// What pasted `id = value` lines would change in Shipped, as a report.
+    /// Lines that can't be taken as they are get listed too: unknown ids,
+    /// values that aren't numbers and values out of range. So do missing ids.
+    pub fn diff_text(text: &str) -> String {
+        let fields = Self::unsaved().fields;
+        let (mut shipped, mut pasted) = (C::default(), C::default());
+        let mut seen = vec![false; fields.len()];
+        let mut notes = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if line.is_empty() || line.starts_with("```") {
+                continue;
+            }
+            let Some((id, value)) = line.split_once('=') else {
+                notes += &format!("not a value: {line}\n");
+                continue;
+            };
+            let (id, value) = (id.trim(), value.trim());
+            let Some(i) = fields.iter().position(|f| f.id == id) else {
+                notes += &format!("unknown id: {line}\n");
+                continue;
+            };
+            seen[i] = true;
+            let Some(v) = value.parse::<f64>().ok().filter(|v| v.is_finite()) else {
+                notes += &format!("not a number: {line}\n");
+                continue;
+            };
+            fields[i].set(&mut pasted, v);
+            let taken = fields[i].get(&mut pasted);
+            if (taken - v).abs() > 1e-6 * v.abs().max(1.0) {
+                notes += &format!("out of range: {line}, taken as {}\n", fields[i].text(&mut pasted));
+            }
+        }
+        let missing: Vec<&str> = fields.iter().zip(&seen).filter(|(_, seen)| !**seen).map(|(f, _)| f.id).collect();
+        if !missing.is_empty() {
+            notes += &format!("not in the paste: {}\n", missing.join(", "));
+        }
+        let mut report = String::new();
+        let mut changes = 0;
+        for f in &fields {
+            let (was, now) = (f.text(&mut shipped), f.text(&mut pasted));
+            if was != now {
+                changes += 1;
+                report += &format!("{} = {now}  # was {was}\n", f.id);
+            }
+        }
+        report += &format!("{changes} changed, {} the same\n", seen.iter().filter(|s| **s).count() - changes);
+        report + &notes
+    }
+
     /// Applies `id = value` lines to current; unknown ids and bad lines are skipped.
     pub fn apply_text(&mut self, text: &str) {
         apply_values(&self.fields, &mut self.current, text);
@@ -930,6 +980,25 @@ fn values_text<C>(fields: &[Field<C>], c: &mut C) -> String {
     fields.iter().map(|f| format!("{} = {}\n", f.id, f.text(c))).collect()
 }
 
+/// `--diff [file]`: prints how pasted "Copy values" text differs from the
+/// shipped values, and returns true. Reads stdin without a file.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn diff_command<C: Tunable>(args: &[String]) -> bool {
+    let Some(i) = args.iter().position(|a| a == "--diff") else { return false };
+    let text = match args.get(i + 1) {
+        Some(path) => std::fs::read_to_string(path),
+        None => std::io::read_to_string(std::io::stdin()),
+    };
+    match text {
+        Ok(text) => print!("{}", Tuner::<C>::diff_text(&text)),
+        Err(e) => {
+            eprintln!("can't read the values: {e}");
+            std::process::exit(1);
+        }
+    }
+    true
+}
+
 fn apply_values<C>(fields: &[Field<C>], c: &mut C, text: &str) {
     for line in text.lines() {
         let Some((id, value)) = line.split_once('=') else { continue };
@@ -1061,6 +1130,17 @@ mod tests {
         let mut t = Tuner::<Config>::unsaved();
         t.current.speed = 0.82;
         assert!(t.to_text().contains("speed = 0.82\n"), "{}", t.to_text());
+    }
+
+    #[test]
+    fn diff_lists_changes_and_what_it_could_not_take() {
+        let diff = Tuner::<Config>::diff_text;
+        assert_eq!(diff(&Tuner::<Config>::unsaved().to_text()), "0 changed, 4 the same\n");
+        let report = diff("```\nspeed = 2.5\nsize = 99\ngone = 3\ngravity = yes\n```\n");
+        let expect = "speed = 2.5  # was 1.5\nsize = 6  # was 5\n2 changed, 1 the same\n\
+                      out of range: size = 99, taken as 6\nunknown id: gone = 3\nnot a number: gravity = yes\n\
+                      not in the paste: direction\n";
+        assert_eq!(report, expect);
     }
 
     #[test]

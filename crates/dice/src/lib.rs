@@ -13,7 +13,7 @@ mod game;
 mod rng;
 
 pub use board::{Board, Die, Dir, Move, Pos};
-pub use cluster::{Cluster, ceiling, size_weights, value_weights};
+pub use cluster::{Cluster, base_odds, ceiling, size_weights, value_odds};
 pub use game::{Game, Merge, PlaceError, Step, Turn};
 
 /// A way to play: a preset of the board's shape, gravity and the largest
@@ -69,17 +69,30 @@ pub struct Rules {
     pub score_per_mass: f64,
     /// Gravity: off, or the direction dice fall.
     pub gravity: Option<Dir>,
-    /// Spawn distribution: weights of cluster sizes 1, 2 and 3.
-    pub size_weights: [f64; 3],
-    /// Spawn distribution: the largest cluster drawn (1 to 3). Larger sizes'
-    /// weights are dropped.
+    /// Spawn distribution: the average number of dice in a cluster, 1 to 3.
+    pub cluster_size: f64,
+    /// Spawn distribution: how much sizes vary around that average. 0 deals
+    /// only the sizes next to it; 1 spreads over every size as evenly as the
+    /// average allows.
+    pub size_variety: f64,
+    /// Spawn distribution: the largest cluster drawn (1 to 3). Larger sizes
+    /// are dropped, which lowers the average.
     pub largest: usize,
-    /// Spawn distribution: α in P(v) ∝ mass(v)^(−α). Lower lets high values
-    /// through more often; at 1 each value brings the same mass on average.
-    pub exponent: f64,
+    /// Spawn distribution: how likely each value is next to the one below it,
+    /// r in P(v) ∝ r^(v−1). At 1 every value is equally likely; past 1, higher
+    /// values come more often than lower ones.
+    pub value_ratio: f64,
+    /// Spawn distribution: how far the odds follow the board instead. 0 is the
+    /// ratio alone; at 1 a value that's half the board's dice is half the
+    /// spawns.
+    pub board_match: f64,
     /// Spawn distribution: how far below the board's largest value spawns stop.
-    /// 0 lets a spawn match the largest die but never pass it.
+    /// 0 lets a spawn match the largest die but never pass it; the limit is
+    /// never below 2.
     pub headroom: u32,
+    /// Spawn distribution: the share of clusters that are all one value. The
+    /// variety rules shape the rest.
+    pub uniformity: f64,
     /// Spawn distribution, variety: no value repeats within a cluster.
     pub no_repeat: bool,
     /// Spawn distribution, variety: a 3-cell cluster holds exactly one pair.
@@ -88,6 +101,9 @@ pub struct Rules {
     /// Supply: how many clusters are on offer at once. Any may be placed, and
     /// a placed one's slot is restocked with a fresh spawn.
     pub slots: usize,
+    /// Supply: each cluster on offer leads with a different value, as far as
+    /// there are values to go round.
+    pub distinct_slots: bool,
     /// Survivor: youngest (the rule) or oldest (the open experiment).
     pub survivor: Survivor,
 }
@@ -99,15 +115,19 @@ impl Default for Rules {
             height: 5,
             base: 2.0,
             threshold: 3,
-            score_per_mass: 10.0,
+            score_per_mass: 8.0,
             gravity: None,
-            size_weights: [40.0, 35.0, 25.0],
+            cluster_size: 1.85,
+            size_variety: 1.0,
             largest: 3,
-            exponent: 1.0,
-            headroom: 0,
+            value_ratio: 0.9,
+            board_match: 0.0,
+            headroom: 1,
+            uniformity: 0.0,
             no_repeat: true,
             one_pair: true,
             slots: 2,
+            distinct_slots: false,
             survivor: Survivor::Youngest,
         }
     }
@@ -124,14 +144,14 @@ impl Rules {
         Self { width: 4, height: 4, gravity: Some(Dir::Up), largest: 2, ..Self::default() }
     }
 
-    /// Whether `other` needs a new game to take effect: the board's shape or the
-    /// number of slots differ.
+    /// Whether `other` needs a new game to take effect: the board's shape
+    /// differs.
     pub fn restarts(&self, other: &Rules) -> bool {
-        (self.width, self.height, self.slots) != (other.width, other.height, other.slots)
+        (self.width, self.height) != (other.width, other.height)
     }
 
-    /// Mass law: mass(v) = b^(v−1). Scoring, spawn rarity and animation weight
-    /// all read from this one function.
+    /// Mass law: mass(v) = b^(v−1). Scoring and animation weight both read
+    /// from this one function.
     pub fn mass(&self, value: u32) -> f64 {
         self.base.powi(value as i32 - 1)
     }
