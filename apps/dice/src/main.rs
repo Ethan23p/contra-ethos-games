@@ -205,7 +205,11 @@ impl DiceApp {
 
     /// Lays out the screen, keeping the view and the slots for input.
     fn hud(&mut self, screen: Screen) -> Hud {
-        let hud = Hud::new(screen, self.game.slots().len(), &self.layout(), &self.tuner.current);
+        let slots = self.game.slots();
+        // Sized for the largest cluster that can turn up, so sizes hold still.
+        let dealt = dice::size_weights(&self.game.rules).iter().rposition(|&w| w > 0.0).map_or(1, |i| i + 1);
+        let span = slots.iter().map(Cluster::len).max().unwrap_or(1).max(dealt);
+        let hud = Hud::new(screen, slots.len(), span, &self.layout(), &self.tuner.current);
         self.view = hud.view;
         self.staging = hud.staging.clone();
         hud
@@ -318,9 +322,9 @@ impl DiceApp {
         grabbed - (cell(cluster.cells[grab].0) - mid(cluster)) * pitch
     }
 
-    /// Keeps the game's rules in step with the panel. A new board size or
-    /// number of slots starts a new game; the rest apply mid-game, keeping
-    /// the game's own board, gravity and largest cluster.
+    /// Keeps the game's rules in step with the panel. A new board size starts
+    /// a new game; the rest apply mid-game, keeping the game's own board,
+    /// gravity and largest cluster.
     fn sync_rules(&mut self) {
         if self.tuner.current == self.synced {
             return;
@@ -334,6 +338,12 @@ impl DiceApp {
         } else {
             let g = &self.game.rules;
             self.game.rules = Rules { width: g.width, height: g.height, gravity: g.gravity, largest: g.largest, ..new };
+            if new.slots != old.slots {
+                self.hand = Hand::Idle;
+                self.game.stock();
+                self.fit_slots();
+                self.save();
+            }
         }
         self.refresh_info();
     }
@@ -633,12 +643,14 @@ fn scripted() -> DiceApp {
     app
 }
 
-/// A game in `mode`, a few random legal moves in, settled.
+/// A game in `mode`, a few random legal moves in, settled, with `set`'s values.
 #[cfg(not(target_arch = "wasm32"))]
-fn played(mode: Mode, custom: Custom, moves: usize) -> DiceApp {
+fn played(mode: Mode, custom: Custom, moves: usize, set: &str) -> DiceApp {
     let mut menu = ModeMenu::unsaved();
     menu.custom = custom;
-    let mut app = DiceApp::new(Tuner::unsaved(), menu, 3);
+    let mut tuner = Tuner::unsaved();
+    tuner.apply_text(set);
+    let mut app = DiceApp::new(tuner, menu, 3);
     app.mode = mode;
     app.set_game(Game::new(app.rules(mode), 5));
     let mut pick = 7usize;
@@ -666,6 +678,9 @@ fn main() {
     #[cfg(not(target_arch = "wasm32"))]
     {
         let args: Vec<String> = std::env::args().collect();
+        // `--set <file>`: snapshots use these "Copy values" lines.
+        let set = args.iter().position(|a| a == "--set").and_then(|i| args.get(i + 1));
+        let set = set.map(|path| std::fs::read_to_string(path).expect("the values")).unwrap_or_default();
         if engine::tune::diff_command::<Config>(&args) {
             return;
         }
@@ -687,7 +702,7 @@ fn main() {
             let tall = Custom { width: 4, height: 7, gravity: Some(dice::Dir::Left), largest: 2, threshold: 3 };
             let mut shots = vec![];
             for (name, open) in [("menu", false), ("menu-custom", true)] {
-                let mut app = played(Mode::Stacked, Custom::default(), 9);
+                let mut app = played(Mode::Stacked, Custom::default(), 9, &set);
                 app.info.cards[0] = Card { resume: Some(1480.0), best: 3120.0, ..app.info.cards[0].clone() };
                 app.menu.show();
                 if open {
@@ -695,9 +710,9 @@ fn main() {
                 }
                 shots.push((name, app));
             }
-            shots.push(("packed", played(Mode::Packed, Custom::default(), 14)));
-            shots.push(("stacked", played(Mode::Stacked, Custom::default(), 9)));
-            shots.push(("custom-4x7-left", played(Mode::Custom, tall, 12)));
+            shots.push(("packed", played(Mode::Packed, Custom::default(), 14, &set)));
+            shots.push(("stacked", played(Mode::Stacked, Custom::default(), 9, &set)));
+            shots.push(("custom-4x7-left", played(Mode::Custom, tall, 12, &set)));
             for (name, mut app) in shots {
                 let file = format!("{dir}/{name}.png");
                 engine::headless::snapshot_strip(&mut app, 375, 812, &[0.5], file.as_ref());

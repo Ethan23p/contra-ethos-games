@@ -145,6 +145,11 @@ impl Board {
         (0..h).flat_map(move |y| (0..w).map(move |x| Pos::new(x, y)))
     }
 
+    /// The largest value on the board, or 1 if it's empty.
+    pub fn top(&self) -> u32 {
+        self.dice().map(|(_, d)| d.value).max().unwrap_or(1)
+    }
+
     pub fn dice(&self) -> impl Iterator<Item = (Pos, Die)> + '_ {
         self.positions().filter_map(|p| self.get(p).map(|d| (p, d)))
     }

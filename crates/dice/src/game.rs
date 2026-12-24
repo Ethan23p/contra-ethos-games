@@ -95,10 +95,7 @@ impl Game {
     pub fn with_board(rules: Rules, seed: u64, board: Board) -> Self {
         let tick = board.dice().map(|(_, d)| d.born).max().unwrap_or(0);
         let mut game = Self { rules, board, slots: Vec::new(), score: 0.0, over: false, rng: Rng::new(seed), tick };
-        while game.slots.len() < game.rules.slots.max(1) {
-            let c = game.spawn();
-            game.slots.push(c);
-        }
+        game.fill_slots();
         game.replace_dead();
         game
     }
@@ -153,15 +150,13 @@ impl Game {
         let mut steps = vec![Step::Place(self.write(&placed, anchor, at))];
         self.settle(&mut steps);
 
-        let c = self.spawn();
+        let c = self.spawn(slot);
         self.slots[slot] = c.clone();
         steps.push(Step::Spawn { index: slot, cluster: c });
         // The opening offers one; the rest of the slots stock after it.
-        while self.slots.len() < self.rules.slots.max(1) {
-            let c = self.spawn();
-            self.slots.push(c.clone());
-            steps.push(Step::Spawn { index: self.slots.len() - 1, cluster: c });
-        }
+        let stocked = self.slots.len();
+        self.fill_slots();
+        steps.extend((stocked..self.slots.len()).map(|i| Step::Spawn { index: i, cluster: self.slots[i].clone() }));
         if self.board.is_full() {
             self.over = true;
             steps.push(Step::End);
@@ -173,15 +168,42 @@ impl Game {
         Ok(Turn { steps, score: self.score - start_score })
     }
 
-    /// Spawn, climbing with the board's largest value.
-    fn spawn(&mut self) -> Cluster {
-        let top = self.top();
-        cluster::spawn(&self.rules, &mut self.rng, top)
+    /// Spawn for slot `index`, given the board and the other slots.
+    fn spawn(&mut self, index: usize) -> Cluster {
+        self.spawn_by(&self.rules.clone(), index)
     }
 
-    /// The board's largest value, or 1 on an empty board.
-    fn top(&self) -> u32 {
-        self.board.dice().map(|(_, d)| d.value).max().unwrap_or(1)
+    fn spawn_by(&mut self, rules: &Rules, index: usize) -> Cluster {
+        let others = self.slots.iter().enumerate().filter(|&(i, _)| i != index && rules.distinct_slots);
+        let taken: Vec<u32> = others.map(|(_, c)| c.lead()).collect();
+        cluster::spawn(rules, &mut self.rng, &self.board, &taken)
+    }
+
+    /// Whether the opening's first move is still to come.
+    fn is_opening(&self) -> bool {
+        self.tick == 1 && self.slots.len() == 1
+    }
+
+    /// Supply: brings the number of slots in step with the rules, mid-game too.
+    /// Returns the clusters it added. The opening keeps its one.
+    pub fn stock(&mut self) -> Vec<(usize, Cluster)> {
+        let n = self.rules.slots.max(1);
+        if self.over || self.is_opening() {
+            return Vec::new();
+        }
+        self.slots.truncate(n);
+        let old = self.slots.len();
+        self.fill_slots();
+        self.replace_dead();
+        (old..n).map(|i| (i, self.slots[i].clone())).collect()
+    }
+
+    /// Spawns into new slots until there are as many as the rules say.
+    fn fill_slots(&mut self) {
+        while self.slots.len() < self.rules.slots.max(1) {
+            let c = self.spawn(self.slots.len());
+            self.slots.push(c);
+        }
     }
 
     /// Writes the dice furthest from the anchor first and the anchor last, one
@@ -271,16 +293,15 @@ impl Game {
             }
             let mut fresh = None;
             for _ in 0..RESPAWN_TRIES {
-                fresh = Some(self.spawn()).filter(|c| fits_anywhere(&self.board, c));
+                fresh = Some(self.spawn(index)).filter(|c| fits_anywhere(&self.board, c));
                 if fresh.is_some() {
                     break;
                 }
             }
             let fresh = fresh.unwrap_or_else(|| {
                 // A single die fits any empty cell.
-                let rules = Rules { size_weights: [1.0, 0.0, 0.0], ..self.rules.clone() };
-                let top = self.top();
-                cluster::spawn(&rules, &mut self.rng, top)
+                let rules = Rules { largest: 1, ..self.rules.clone() };
+                self.spawn_by(&rules, index)
             });
             self.slots[index] = fresh.clone();
             replaced.push((index, fresh));
@@ -329,8 +350,7 @@ impl Game {
         s
     }
 
-    /// A game from [`Game::to_save`], or `None` if the text isn't one or its
-    /// slots don't fit `rules`. The board's shape, gravity and largest cluster
+    /// A game from [`Game::to_save`], or `None` if the text isn't one. The board's shape, gravity and largest cluster
     /// come from the save, so a game resumes in the mode it was started in.
     pub fn from_save(mut rules: Rules, text: &str) -> Option<Self> {
         let t = &mut text.split_ascii_whitespace();
@@ -364,10 +384,6 @@ impl Game {
             board.set(p, Some(die));
         }
         let count: usize = take(t)?;
-        // One is the opening's, before its first placement.
-        if count != rules.slots.max(1) && count != 1 {
-            return None;
-        }
         let mut slots = Vec::with_capacity(count);
         for _ in 0..count {
             let mut cells = Vec::new();
@@ -379,6 +395,12 @@ impl Game {
             }
             slots.push(Cluster { cells });
         }
-        Some(Self { rules, board, slots, score, over: false, rng, tick })
+        if slots.is_empty() {
+            return None;
+        }
+        // The panel may have changed how many slots there are since.
+        let mut game = Self { rules, board, slots, score, over: false, rng, tick };
+        game.stock();
+        Some(game)
     }
 }

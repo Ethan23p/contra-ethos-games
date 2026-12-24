@@ -34,6 +34,12 @@ fn main() {
         let v: f64 = v.parse().expect("number");
         match k {
             "value_ratio" => r.value_ratio = v,
+            "board_match" => r.board_match = v,
+            "uniformity" => r.uniformity = v,
+            "cluster_size" => r.cluster_size = v,
+            "size_variety" => r.size_variety = v,
+            "slots" => r.slots = v as usize,
+            "distinct_slots" => r.distinct_slots = v != 0.0,
             "headroom" => r.headroom = v as u32,
             _ => panic!("unknown rule {k}"),
         }

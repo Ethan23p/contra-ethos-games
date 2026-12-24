@@ -1,6 +1,6 @@
 //! One test group per spec policy, named after it.
 
-use crate::cluster::{self, value_weights};
+use crate::cluster;
 use crate::game::fits_anywhere;
 use crate::rng::Rng;
 use crate::*;
@@ -302,24 +302,57 @@ fn gravity_falls_then_merges_then_falls_again() {
 
 // Spawn distribution
 
+/// A board of one die.
+fn topped(top: u32) -> Board {
+    let mut board = Board::new(5, 5);
+    board.set(Pos::new(0, 0), Some(Die { value: top, born: 0 }));
+    board
+}
+
+/// Spawns on `board`, with nothing taken by other slots.
+fn spawns_on(rules: &Rules, board: &Board, n: usize) -> Vec<Cluster> {
+    let mut rng = Rng::new(42);
+    (0..n).map(|_| cluster::spawn(rules, &mut rng, board, &[])).collect()
+}
+
 /// Spawns on a board whose largest value is 8.
 fn spawns(rules: &Rules, n: usize) -> Vec<Cluster> {
-    let mut rng = Rng::new(42);
-    (0..n).map(|_| cluster::spawn(rules, &mut rng, 8)).collect()
+    spawns_on(rules, &topped(8), n)
+}
+
+/// Each value's share of all the dice in `clusters`, indexed by v − 1.
+fn shares(clusters: &[Cluster]) -> [f64; 12] {
+    let mut n = [0.0; 12];
+    let dice: Vec<u32> = clusters.iter().flat_map(|c| c.cells.iter().map(|c| c.1)).collect();
+    dice.iter().for_each(|&v| n[v as usize - 1] += 1.0 / dice.len() as f64);
+    n
 }
 
 #[test]
-fn spawn_distribution_sizes_are_weighted() {
-    let all = spawns(&Rules::default(), 20_000);
-    for (size, expect) in [(1, 0.40), (2, 0.35), (3, 0.25)] {
-        let share = all.iter().filter(|c| c.len() == size).count() as f64 / all.len() as f64;
-        assert!((share - expect).abs() < 0.015, "size {size}: {share}");
+fn spawn_distribution_sizes_average_the_cluster_size() {
+    for size_variety in [0.0, 0.5, 1.0] {
+        for cluster_size in [1.0, 1.3, 1.85, 2.0, 2.5, 3.0] {
+            let rules = Rules { cluster_size, size_variety, ..Rules::default() };
+            let w = size_weights(&rules);
+            let mean: f64 = (1..).zip(w).map(|(size, w)| size as f64 * w).sum();
+            assert!((w.iter().sum::<f64>() - 1.0).abs() < 1e-9 && (mean - cluster_size).abs() < 1e-9, "{w:?}");
+            let all = spawns(&rules, 8000);
+            let dealt = all.iter().map(Cluster::len).sum::<usize>() as f64 / all.len() as f64;
+            assert!((dealt - cluster_size).abs() < 0.04, "{dealt} vs {cluster_size}");
+        }
     }
 }
 
 #[test]
+fn spawn_distribution_size_variety_spreads_the_sizes() {
+    let sizes = |size_variety| size_weights(&Rules { cluster_size: 2.0, size_variety, ..Rules::default() });
+    assert_eq!(sizes(0.0), [0.0, 1.0, 0.0]);
+    assert!(sizes(1.0).iter().all(|w| (w - 1.0 / 3.0).abs() < 1e-9));
+}
+
+#[test]
 fn spawn_distribution_shapes_are_uniform_up_to_rotation() {
-    let all = spawns(&Rules { size_weights: [0.0, 0.0, 1.0], ..Rules::default() }, 12_000);
+    let all = spawns(&Rules { cluster_size: 3.0, ..Rules::default() }, 12_000);
     let horizontal = all.iter().filter(|c| c.cells.iter().all(|(p, _)| p.y == 0)).count() as f64;
     let vertical = all.iter().filter(|c| c.cells.iter().all(|(p, _)| p.x == 0)).count() as f64;
     let n = all.len() as f64;
@@ -342,7 +375,7 @@ fn spawn_distribution_each_value_is_ratio_times_the_one_below() {
     // Falling, level and rising; independent rolls, with the variety rules off.
     for value_ratio in [0.5, 0.9, 1.0, 1.2] {
         let rules = Rules { value_ratio, headroom: 0, no_repeat: false, one_pair: false, ..Rules::default() };
-        let weights = value_weights(&rules, 8);
+        let weights = value_odds(&rules, &topped(8));
         assert_eq!(weights.len(), 8);
         assert!(weights.windows(2).all(|w| (w[1] / w[0] - value_ratio).abs() < 1e-12));
         let total: f64 = weights.iter().sum();
@@ -389,6 +422,45 @@ fn spawn_distribution_one_pair_overrides_no_repeat() {
         single_cell[odd] += 1;
     }
     assert!(single_cell.iter().all(|&n| n > 300), "{single_cell:?}");
+}
+
+#[test]
+fn spawn_distribution_uniformity_is_the_share_of_one_value_clusters() {
+    for uniformity in [0.0, 0.4, 1.0] {
+        let all = spawns(&Rules { uniformity, ..Rules::default() }, 12_000);
+        let bigger: Vec<_> = all.iter().filter(|c| c.len() > 1).collect();
+        let one_value = bigger.iter().filter(|c| c.cells.iter().all(|d| d.1 == c.cells[0].1)).count();
+        let share = one_value as f64 / bigger.len() as f64;
+        assert!((share - uniformity).abs() < 0.02, "{share} vs {uniformity}");
+    }
+}
+
+#[test]
+fn spawn_distribution_board_match_deals_the_boards_mix() {
+    // Half 1s, three in ten 2s, a fifth 4s.
+    let board = Board::parse(&["1 1 1 . .", "1 1 . . .", ". . 2 2 2", ". . . . .", "4 4 . . ."]);
+    let rules = |board_match| Rules { board_match, headroom: 0, uniformity: 1.0, ..Rules::default() };
+    let full = shares(&spawns_on(&rules(1.0), &board, 20_000));
+    for (v, expect) in [(1, 0.5), (2, 0.3), (3, 0.0), (4, 0.2)] {
+        assert!((full[v - 1] - expect).abs() < 0.015, "{v}: {} vs {expect}", full[v - 1]);
+    }
+    // Halfway is halfway between the base odds and the board's.
+    let half = shares(&spawns_on(&rules(0.5), &board, 20_000));
+    let base = base_odds(&rules(0.0), &board);
+    for v in 0..4 {
+        assert!((half[v] - (base[v] + full[v]) / 2.0).abs() < 0.015, "{v}: {}", half[v]);
+    }
+}
+
+#[test]
+fn spawn_distribution_board_match_keeps_the_variety_rules() {
+    // Only 1s to match below the top: the second value comes from the base odds.
+    let board = Board::parse(&["1 1 . . .", ". . . . .", "5 . . . .", ". . . . .", ". . . . ."]);
+    for c in spawns_on(&Rules { board_match: 1.0, ..Rules::default() }, &board, 3000) {
+        assert_eq!(c.lead(), 1);
+        assert!(c.cells.iter().all(|d| d.1 <= 4));
+        assert!(c.len() == 1 || c.cells.iter().any(|d| d.1 != 1), "{c:?}");
+    }
 }
 
 // Supply
@@ -439,13 +511,55 @@ fn first_fit(g: &mut Game) -> Pos {
     panic!("no legal placement in any rotation: {:?} {:?}", g.board(), g.slot(0));
 }
 
+#[test]
+fn supply_distinct_slots_offers_every_value() {
+    // Up to 5 may spawn, so eight slots always hold all of 1 to 5.
+    let rules = Rules { slots: 8, distinct_slots: true, ..Rules::default() };
+    let mut g = Game::with_board(rules, 3, topped(6));
+    for _ in 0..12 {
+        let top = g.board().top();
+        for v in 1..top {
+            assert!(g.slots().iter().any(|c| c.lead() == v), "no {v}: {:?}", g.slots());
+        }
+        let Some((slot, at)) =
+            (0..8).flat_map(|i| g.board().positions().map(move |p| (i, p))).find(|&(i, p)| g.can_place(i, 0, p))
+        else {
+            break;
+        };
+        g.place(slot, 0, at).unwrap();
+        // A rise in the top brings a value the other slots don't hold yet.
+        if g.is_over() || g.board().top() > top {
+            break;
+        }
+    }
+}
+
+#[test]
+fn supply_slots_change_mid_game() {
+    let mut g = Game::with_board(Rules::default(), 3, topped(4));
+    let first = g.slots().to_vec();
+    g.rules.slots = 8;
+    assert_eq!(g.stock().iter().map(|(i, _)| *i).collect::<Vec<_>>(), (2..8).collect::<Vec<_>>());
+    assert_eq!((g.slots().len(), &g.slots()[..2]), (8, &first[..]));
+    g.rules.slots = 1;
+    g.stock();
+    assert_eq!(g.slots(), &first[..1]);
+    // The opening keeps its single die until it's placed.
+    let mut g = Game::new(Rules { slots: 8, ..Rules::default() }, 3);
+    assert!(g.stock().is_empty());
+    assert_eq!(g.slots().len(), 1);
+    // A save made with another number of slots resumes with today's.
+    let save = Game::with_board(Rules::default(), 3, topped(4)).to_save();
+    assert_eq!(Game::from_save(Rules { slots: 5, ..Rules::default() }, &save).unwrap().slots().len(), 5);
+}
+
 // No dead clusters
 
 const HOLES: [&str; 4] = ["1 2 3 4", "5 . 7 .", "2 3 4 5", ". 7 . 1"];
 
 #[test]
 fn no_dead_clusters_in_a_new_game() {
-    let rules = Rules { width: 4, height: 4, slots: 4, size_weights: [0.0, 1.0, 1.0], ..Rules::default() };
+    let rules = Rules { width: 4, height: 4, slots: 4, cluster_size: 2.5, size_variety: 0.0, ..Rules::default() };
     let g = Game::with_board(rules, 11, Board::parse(&HOLES));
     for c in g.slots() {
         assert!(fits_anywhere(g.board(), c), "{c:?}");
@@ -564,7 +678,6 @@ fn a_saved_game_resumes_exactly() {
 #[test]
 fn a_save_that_does_not_fit_starts_fresh() {
     let save = Game::with_board(Rules::default(), 11, Board::new(5, 5)).to_save();
-    assert!(Game::from_save(Rules { slots: 3, ..Rules::default() }, &save).is_none());
     assert!(Game::from_save(Rules::default(), "").is_none());
     assert!(Game::from_save(Rules::default(), &save[..save.len() / 2]).is_none());
 }
@@ -622,7 +735,7 @@ fn spawn_distribution_never_passes_the_boards_top() {
     let mut rng = Rng::new(9);
     for top in 2..=12u32 {
         for _ in 0..2000 {
-            let c = cluster::spawn(&rules, &mut rng, top);
+            let c = cluster::spawn(&rules, &mut rng, &topped(top), &[]);
             assert!(c.cells.iter().all(|d| (1..=top).contains(&d.1)), "top {top}: {c:?}");
         }
     }
@@ -635,7 +748,7 @@ fn spawn_distribution_climbs_with_the_top() {
     let high = |top: u32| {
         let mut rng = Rng::new(11);
         let values: Vec<u32> =
-            (0..6000).flat_map(|_| cluster::spawn(&rules, &mut rng, top).cells).map(|d| d.1).collect();
+            (0..6000).flat_map(|_| cluster::spawn(&rules, &mut rng, &topped(top), &[]).cells).map(|d| d.1).collect();
         values.iter().filter(|&&v| v >= 4).count() as f64 / values.len() as f64
     };
     let (at3, at5, at9) = (high(3), high(5), high(9));
@@ -650,7 +763,7 @@ fn spawn_distribution_headroom_keeps_spawns_below_the_top() {
     // Never below 2, so the variety rules can hold early on.
     assert_eq!(cluster::ceiling(&rules, 3), 2);
     let mut rng = Rng::new(12);
-    assert!((0..2000).all(|_| cluster::spawn(&rules, &mut rng, 7).cells.iter().all(|d| d.1 <= 5)));
+    assert!((0..2000).all(|_| cluster::spawn(&rules, &mut rng, &topped(7), &[]).cells.iter().all(|d| d.1 <= 5)));
 }
 
 #[test]
@@ -707,9 +820,9 @@ fn spawn_distribution_largest_drops_bigger_sizes() {
         assert!(all.iter().all(|c| c.len() <= largest), "largest {largest}");
         assert!(all.iter().any(|c| c.len() == largest));
     }
-    // Weights that leave nothing still deal single dice.
-    let all = spawns(&Rules { largest: 2, size_weights: [0.0, 0.0, 1.0], ..Rules::default() }, 200);
-    assert!(all.iter().all(|c| c.len() == 1));
+    // An average that only dropped sizes could give deals the largest left.
+    let all = spawns(&Rules { largest: 2, cluster_size: 3.0, ..Rules::default() }, 200);
+    assert!(all.iter().all(|c| c.len() == 2));
 }
 
 #[test]
