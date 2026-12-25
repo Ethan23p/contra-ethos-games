@@ -139,6 +139,9 @@ impl Default for Config {
     }
 }
 
+/// The chart of what's likely to be pulled next.
+pub const PULL_ODDS: &str = "pull_odds";
+
 impl Tunable for Config {
     const KEY: &'static str = "dice";
 
@@ -161,6 +164,7 @@ impl Tunable for Config {
             |c| &mut c.distinct_slots,
         );
         s.group("Spawn")
+            .chart(PULL_ODDS, "Pull odds")
             .float("cluster_size", "Average cluster size", "dice", 1.0..=3.0, 0.05, |c| &mut c.cluster_size)
             .float("size_variety", "Cluster size variety", "%", 0.0..=100.0, 1.0, |c| &mut c.size_variety)
             .float("uniformity", "Clusters that are all one value", "%", 0.0..=100.0, 1.0, |c| &mut c.uniformity)

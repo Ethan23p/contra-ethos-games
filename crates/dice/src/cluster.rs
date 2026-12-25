@@ -143,19 +143,70 @@ fn normalized(mut w: Vec<f64>) -> Vec<f64> {
     w
 }
 
-fn roll_values(rules: &Rules, rng: &mut Rng, size: usize, board: &Board, taken: &[u32]) -> Vec<u32> {
-    let (odds, base) = (value_odds(rules, board), base_odds(rules, board));
-    // A value outside `except`: by the odds if they allow one (matching the
-    // board can leave a single value), else by the base odds, else any.
-    let roll_except = |rng: &mut Rng, except: &[u32]| {
+/// Draws values, and knows the odds of each draw.
+struct Draw {
+    odds: Vec<f64>,
+    base: Vec<f64>,
+}
+
+impl Draw {
+    fn new(rules: &Rules, board: &Board) -> Self {
+        Self { odds: value_odds(rules, board), base: base_odds(rules, board) }
+    }
+
+    /// The chance of each value for a draw outside `except`: by the odds if
+    /// they allow one (matching the board can leave a single value), else by
+    /// the base odds, else any.
+    fn odds_except(&self, except: &[u32]) -> Vec<f64> {
         let without = |odds: &[f64]| -> Vec<f64> {
             (1..).zip(odds).map(|(v, &w)| if except.contains(&v) { 0.0 } else { w }).collect()
         };
-        let w = [without(&odds), without(&base)].into_iter().find(|w| w.iter().any(|&w| w > 0.0));
-        rng.weighted(w.as_ref().unwrap_or(&odds)) as u32 + 1
-    };
+        let left = [without(&self.odds), without(&self.base)].into_iter().find(|w| w.iter().any(|&w| w > 0.0));
+        normalized(left.unwrap_or_else(|| self.odds.clone()))
+    }
 
-    let lead = roll_except(rng, taken);
+    fn roll(&self, rng: &mut Rng, except: &[u32]) -> u32 {
+        rng.weighted(&self.odds_except(except)) as u32 + 1
+    }
+}
+
+/// Each value's expected share of the dice in the next cluster, indexed by
+/// v − 1: the odds as the variety rules and uniformity leave them.
+pub(crate) fn dice_odds(rules: &Rules, board: &Board, taken: &[u32]) -> Vec<f64> {
+    let draw = Draw::new(rules, board);
+    let lead = draw.odds_except(taken);
+    let add = |to: &mut [f64], odds: &[f64], times: f64| to.iter_mut().zip(odds).for_each(|(t, o)| *t += o * times);
+    // The draw after the lead, and the one after that, avoiding those before.
+    let (mut second, mut third) = (vec![0.0; lead.len()], vec![0.0; lead.len()]);
+    for (a, &pa) in (1..).zip(&lead).filter(|(_, p)| **p > 0.0) {
+        let next = draw.odds_except(&[a]);
+        add(&mut second, &next, pa);
+        for (b, &pb) in (1..).zip(&next).filter(|(_, p)| **p > 0.0) {
+            add(&mut third, &draw.odds_except(&[a, b]), pa * pb);
+        }
+    }
+    let mut dice = vec![0.0; lead.len()];
+    let uniform = rules.uniformity.clamp(0.0, 1.0);
+    for (size, weight) in (1..).zip(size_weights(rules)) {
+        let mixed = weight * (1.0 - uniform);
+        let rest = (size - 1) as f64;
+        add(&mut dice, &lead, weight * (1.0 + rest * uniform));
+        if rules.one_pair && size == 3 {
+            add(&mut dice, &lead, mixed);
+            add(&mut dice, &second, mixed);
+        } else if !rules.no_repeat {
+            add(&mut dice, &draw.odds, mixed * rest);
+        } else {
+            add(&mut dice, &second, mixed * rest.min(1.0));
+            add(&mut dice, &third, mixed * (rest - 1.0).max(0.0));
+        }
+    }
+    normalized(dice)
+}
+
+fn roll_values(rules: &Rules, rng: &mut Rng, size: usize, board: &Board, taken: &[u32]) -> Vec<u32> {
+    let draw = Draw::new(rules, board);
+    let lead = draw.roll(rng, taken);
     if size == 1 {
         return vec![lead];
     }
@@ -165,7 +216,7 @@ fn roll_values(rules: &Rules, rng: &mut Rng, size: usize, board: &Board, taken: 
     if rules.one_pair && size == 3 {
         // Exactly one pair: a paired value, a different single one, and the
         // single in a random cell.
-        let single = roll_except(rng, &[lead]);
+        let single = draw.roll(rng, &[lead]);
         let mut values = vec![lead; 3];
         values[rng.below(3)] = single;
         return values;
@@ -173,7 +224,7 @@ fn roll_values(rules: &Rules, rng: &mut Rng, size: usize, board: &Board, taken: 
 
     let mut values = vec![lead];
     while values.len() < size {
-        let v = if rules.no_repeat { roll_except(rng, &values) } else { roll_except(rng, &[]) };
+        let v = if rules.no_repeat { draw.roll(rng, &values) } else { draw.roll(rng, &[]) };
         values.push(v);
     }
     values

@@ -131,9 +131,40 @@ impl<C> Field<C> {
     }
 }
 
+/// What a chart card shows: a bar per item, and under them the parts of a
+/// whole. The game sets it with [`Tuner::set_chart`] as things change.
+#[derive(Clone, Default, PartialEq)]
+pub struct Chart {
+    pub bars: Vec<Bar>,
+    /// What the bars' marks stand for, shown when there are any.
+    pub mark: &'static str,
+    /// A label and a share of 1 for each part.
+    pub parts: Vec<(String, f32)>,
+}
+
+#[derive(Clone, PartialEq)]
+pub struct Bar {
+    pub label: String,
+    /// A share of 1, shown as a percentage.
+    pub share: f32,
+    /// Another share to compare with, drawn as a line across the bar.
+    pub mark: Option<f32>,
+    pub color: [f32; 4],
+}
+
+/// A chart's card: declared in the schema, filled in by the game.
+struct ChartCard {
+    id: &'static str,
+    group: &'static str,
+    label: &'static str,
+    chart: Chart,
+    pinned: bool,
+}
+
 /// Builds a field list; fields join the most recent [`Schema::group`].
 pub struct Schema<C> {
     fields: Vec<Field<C>>,
+    charts: Vec<ChartCard>,
     group: &'static str,
 }
 
@@ -165,6 +196,13 @@ impl<C> Schema<C> {
         get: fn(&mut C) -> &mut i32,
     ) -> &mut Self {
         self.push(id, label, unit, Control::Int { get, min: *range.start(), max: *range.end() })
+    }
+
+    /// A chart, shown at the top of its group; see [`Tuner::set_chart`]. The
+    /// group needs a field too.
+    pub fn chart(&mut self, id: &'static str, label: &'static str) -> &mut Self {
+        self.charts.push(ChartCard { id, group: self.group, label, chart: Chart::default(), pinned: false });
+        self
     }
 
     pub fn toggle(&mut self, id: &'static str, label: &'static str, get: fn(&mut C) -> &mut bool) -> &mut Self {
@@ -228,6 +266,7 @@ pub(crate) const PROFILE_ROWS: usize = 4;
 pub struct Tuner<C: Tunable> {
     pub current: C,
     fields: Vec<Field<C>>,
+    charts: Vec<ChartCard>,
     profiles: Vec<Profile<C>>,
     selected: usize,
     pinned: Vec<bool>,
@@ -273,7 +312,7 @@ impl<C: Tunable> Tuner<C> {
 
     /// Shipped values and built-in profiles only; saves nothing (tests, snapshots).
     pub fn unsaved() -> Self {
-        let mut schema = Schema { fields: Vec::new(), group: "General" };
+        let mut schema = Schema { fields: Vec::new(), charts: Vec::new(), group: "General" };
         C::schema(&mut schema);
         let mut profiles = vec![Profile { name: "Shipped".into(), values: C::default(), builtin: true, saved: true }];
         for (name, values) in C::presets() {
@@ -283,6 +322,7 @@ impl<C: Tunable> Tuner<C> {
             current: C::default(),
             pinned: vec![false; schema.fields.len()],
             fields: schema.fields,
+            charts: schema.charts,
             profiles,
             selected: 0,
             startup: None,
@@ -292,6 +332,22 @@ impl<C: Tunable> Tuner<C> {
             persist: false,
             unsettled: false,
             flash: None,
+        }
+    }
+
+    /// Fills in the chart `id` from the schema.
+    pub fn set_chart(&mut self, id: &str, chart: Chart) {
+        if let Some(card) = self.charts.iter_mut().find(|c| c.id == id) {
+            card.chart = chart;
+        }
+    }
+
+    /// Pins the field or chart `id`, as its card's pin does.
+    pub fn pin(&mut self, id: &str) {
+        if let Some(i) = self.fields.iter().position(|f| f.id == id) {
+            self.pinned[i] = true;
+        } else if let Some(c) = self.charts.iter_mut().find(|c| c.id == id) {
+            c.pinned = true;
         }
     }
 
@@ -357,7 +413,9 @@ impl<C: Tunable> Tuner<C> {
 
     /// Pins, the device default, the refinement count and the saved profiles, as text.
     fn store_text(&mut self) -> String {
-        let pins: Vec<&str> = self.fields.iter().zip(&self.pinned).filter(|(_, p)| **p).map(|(f, _)| f.id).collect();
+        let charts = self.charts.iter().filter(|c| c.pinned).map(|c| c.id);
+        let pins = self.fields.iter().zip(&self.pinned).filter(|(_, p)| **p).map(|(f, _)| f.id);
+        let pins: Vec<&str> = charts.chain(pins).collect();
         let mut text = format!("pins = {}\nrefinements = {}\n", pins.join(", "), self.refinements);
         if !self.folded.is_empty() {
             text += &format!("folded = {}\n", self.folded.join(" | "));
@@ -384,9 +442,7 @@ impl<C: Tunable> Tuner<C> {
                 Some(i) => apply_values(&self.fields, &mut self.profiles[i].values, line),
                 None if key == "pins" => {
                     for id in value.split(',').map(str::trim) {
-                        if let Some(i) = self.fields.iter().position(|f| f.id == id) {
-                            self.pinned[i] = true;
-                        }
+                        self.pin(id);
                     }
                 }
                 None if key == "folded" => self.folded = value.split(" | ").map(String::from).collect(),
@@ -553,11 +609,15 @@ impl<C: Tunable> Tuner<C> {
 impl<C: Tunable> Tuner<C> {
     /// The cards, every one or only the pinned, under their group headings.
     fn cards(&mut self, ui: &mut Ui, only_pinned: bool) {
-        let Self { fields, pinned, current, profiles, selected, active, folded, .. } = self;
+        let Self { fields, charts, pinned, current, profiles, selected, active, folded, .. } = self;
         let profile = &mut profiles[*selected];
         let mut out = CardOut::default();
         let mut group = "";
         let mut fold_changed = false;
+        // Pinned charts lead the widget, where there are no groups to put them in.
+        for chart in charts.iter_mut().filter(|c| only_pinned && c.pinned) {
+            out.pin_toggled |= chart_card(ui, chart);
+        }
         for (i, (field, pin)) in fields.iter().zip(pinned.iter_mut()).enumerate() {
             if only_pinned && !*pin {
                 continue;
@@ -566,13 +626,19 @@ impl<C: Tunable> Tuner<C> {
                 group = field.group;
                 ui.add_space(6.0);
                 let at = folded.iter().position(|g| g == group);
-                let count = fields[i..].iter().take_while(|f| f.group == group).count();
+                let count = fields[i..].iter().take_while(|f| f.group == group).count()
+                    + charts.iter().filter(|c| c.group == group).count();
                 if heading(ui, group, at.map(|_| count)).clicked() {
                     match at {
                         Some(at) => drop(folded.remove(at)),
                         None => folded.push(group.into()),
                     }
                     fold_changed = true;
+                }
+                if at.is_none() {
+                    for chart in charts.iter_mut().filter(|c| c.group == group) {
+                        out.pin_toggled |= chart_card(ui, chart);
+                    }
                 }
             }
             if !only_pinned && folded.iter().any(|g| g == group) {
@@ -617,7 +683,7 @@ impl<C: Tunable> Tuner<C> {
             if self.button(ui, "All", done[0], half, enabled) {
                 tapped = Some(false);
             }
-            if self.button(ui, "Pinned", done[1], half, enabled && self.has_pins()) {
+            if self.button(ui, "Pinned", done[1], half, enabled && self.pinned.contains(&true)) {
                 tapped = Some(true);
             }
         });
@@ -716,7 +782,7 @@ impl<C: Tunable> Config for Tuner<C> {
     }
 
     fn has_pins(&self) -> bool {
-        self.pinned.iter().any(|&p| p)
+        self.pinned.contains(&true) || self.charts.iter().any(|c| c.pinned)
     }
 
     fn settle(&mut self, ctx: &egui::Context) {
@@ -875,6 +941,105 @@ fn card<C>(
     }
     ui.add_space(4.0);
     out
+}
+
+/// A chart's card: the label and the pin, then the bars, then the parts.
+/// True if the pin was tapped.
+fn chart_card(ui: &mut Ui, card: &mut ChartCard) -> bool {
+    let mut pin_toggled = false;
+    let frame = egui::Frame::new().fill(card_fill()).corner_radius(10.0);
+    frame.inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        let ChartCard { label, chart, pinned, .. } = card;
+        ui.horizontal(|ui| {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if pin_button(ui, *pinned).clicked() {
+                    *pinned = !*pinned;
+                    pin_toggled = true;
+                }
+                if chart.bars.iter().any(|b| b.mark.is_some()) {
+                    let (key, _) = ui.allocate_exact_size([0.9 * EM, ROW].into(), egui::Sense::hover());
+                    ui.painter().hline(key.x_range(), key.center().y, mark_stroke());
+                    ui.label(RichText::new(chart.mark).small().color(dim()));
+                }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(egui::Label::new(RichText::new(*label).strong()).truncate());
+                });
+            });
+        });
+        bars(ui, &chart.bars);
+        parts(ui, &chart.parts);
+    });
+    ui.add_space(4.0);
+    pin_toggled
+}
+
+fn mark_stroke() -> egui::Stroke {
+    egui::Stroke::new(2.0, crate::palette::egui_color(crate::palette::role::TEXT, 1.0))
+}
+
+/// A share as text: whole percents, and "<1" for a sliver.
+fn percent(share: f32) -> String {
+    let p = share * 100.0;
+    if p > 0.0 && p < 0.5 { "<1".into() } else { format!("{p:.0}") }
+}
+
+/// The bars, side by side across the card and tall enough that the largest
+/// share fills the height, each with its percentage above and label below.
+fn bars(ui: &mut Ui, bars: &[Bar]) {
+    let (rect, _) = ui.allocate_exact_size([ui.available_width(), 6.5 * EM].into(), egui::Sense::hover());
+    let most = bars.iter().flat_map(|b| [b.share, b.mark.unwrap_or(0.0)]).fold(0.0, f32::max);
+    if most <= 0.0 {
+        return;
+    }
+    let p = ui.painter();
+    let text = 1.1 * EM;
+    let slot = rect.width() / bars.len() as f32;
+    let font = egui::FontId::proportional((slot * 0.5).clamp(0.5 * EM, 0.8 * EM));
+    let (floor, height) = (rect.bottom() - text, rect.height() - 2.0 * text);
+    let width = (slot * 0.72).min(3.0 * EM);
+    for (i, bar) in bars.iter().enumerate() {
+        let x = rect.left() + (i as f32 + 0.5) * slot;
+        let y = |share: f32| floor - height * share / most;
+        // A hairline stays, so a value that can't come up still has its place.
+        let top = y(bar.share).min(floor - 1.0);
+        let body = egui::Rect::from_min_max([x - width * 0.5, top].into(), [x + width * 0.5, floor].into());
+        let [r, g, b, _] = bar.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
+        p.rect_filled(body, (width * 0.15).min(body.height() * 0.5), Color32::from_rgb(r, g, b));
+        let mut above = top;
+        if let Some(mark) = bar.mark {
+            p.hline(x - slot * 0.45..=x + slot * 0.45, y(mark), mark_stroke());
+            above = above.min(y(mark) - 1.0);
+        }
+        let ink = if bar.share > 0.0 { accent() } else { dim() };
+        p.text([x, above - 1.0].into(), egui::Align2::CENTER_BOTTOM, percent(bar.share), font.clone(), ink);
+        p.text([x, floor + 2.0].into(), egui::Align2::CENTER_TOP, &bar.label, font.clone(), dim());
+    }
+}
+
+/// The parts of a whole, as one strip split by share, labelled inside.
+fn parts(ui: &mut Ui, parts: &[(String, f32)]) {
+    if parts.is_empty() {
+        return;
+    }
+    ui.add_space(4.0);
+    let (rect, _) = ui.allocate_exact_size([ui.available_width(), 1.4 * EM].into(), egui::Sense::hover());
+    let font = egui::TextStyle::Small.resolve(ui.style());
+    let mut left = rect.left();
+    for (label, share) in parts.iter().filter(|(_, share)| *share > 0.0) {
+        let right = left + rect.width() * share;
+        let part = egui::Rect::from_min_max([left, rect.top()].into(), [right - 2.0, rect.bottom()].into());
+        let p = ui.painter().with_clip_rect(part);
+        p.rect_filled(part, 4.0, dim().gamma_multiply(0.3));
+        // The label if it fits, else just the percentage.
+        let texts = [format!("{label} {}%", percent(*share)), format!("{}%", percent(*share))];
+        let ink = ui.visuals().strong_text_color();
+        let mut lines = texts.map(|t| p.layout_no_wrap(t, font.clone(), ink)).into_iter();
+        if let Some(line) = lines.find(|l| l.size().x <= part.width() - 4.0) {
+            p.galley(part.center() - line.size() * 0.5, line, ink);
+        }
+        left = right;
+    }
 }
 
 /// The least width a card's label keeps beside its values before they move
@@ -1105,7 +1270,7 @@ mod tests {
     impl Tunable for Config {
         const KEY: &'static str = "test";
         fn schema(s: &mut Schema<Self>) {
-            s.group("Motion").float("speed", "Speed", "px/s", 0.0..=10.0, 0.1, |c| &mut c.speed);
+            s.group("Motion").chart("odds", "Odds").float("speed", "Speed", "px/s", 0.0..=10.0, 0.1, |c| &mut c.speed);
             s.group("Board").int("size", "Board size", "", 4..=6, |c| &mut c.size);
             s.toggle("gravity", "Gravity", |c| &mut c.gravity);
             s.choice("direction", "Direction", &["Up", "Down"], |c| &mut c.direction);
@@ -1179,6 +1344,21 @@ mod tests {
         let i = t.add_profile("Shipped", Config { speed: 7.0, ..Config::default() });
         assert_eq!(i, 0);
         assert_eq!(t.profiles[0].values.speed, 1.5);
+    }
+
+    #[test]
+    fn a_pinned_chart_is_kept_like_a_pinned_field() {
+        let mut t = Tuner::<Config>::unsaved();
+        assert!(!super::Config::has_pins(&t));
+        t.charts[0].pinned = true;
+        t.pinned[1] = true;
+        let text = t.store_text();
+        assert!(text.starts_with("pins = odds, size\n"), "{text}");
+        let mut back = Tuner::<Config>::unsaved();
+        back.load_store(&text);
+        assert!(super::Config::has_pins(&back) && back.charts[0].pinned && back.pinned == t.pinned);
+        // A chart isn't a value: it stays out of copied text.
+        assert!(!t.to_text().contains("odds"));
     }
 
     #[test]

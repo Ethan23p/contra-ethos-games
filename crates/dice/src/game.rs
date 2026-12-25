@@ -174,9 +174,34 @@ impl Game {
     }
 
     fn spawn_by(&mut self, rules: &Rules, index: usize) -> Cluster {
-        let others = self.slots.iter().enumerate().filter(|&(i, _)| i != index && rules.distinct_slots);
-        let taken: Vec<u32> = others.map(|(_, c)| c.lead()).collect();
+        let taken = self.taken(rules, index);
         cluster::spawn(rules, &mut self.rng, &self.board, &taken)
+    }
+
+    /// Each value's share of the dice in the next cluster, indexed by v − 1, if
+    /// it were dealt on the board as it is and any slot is as likely to be the
+    /// one it restocks.
+    pub fn pull_odds(&self) -> Vec<f64> {
+        self.pull_odds_by(&self.rules)
+    }
+
+    /// [`Game::pull_odds`] under other rules.
+    pub fn pull_odds_by(&self, rules: &Rules) -> Vec<f64> {
+        let mut odds = vec![0.0; cluster::ceiling(rules, self.board.top()) as usize];
+        // Without distinct slots, every slot's odds are the same.
+        let slots = if rules.distinct_slots { self.slots.len() } else { 1 };
+        for index in 0..slots {
+            let dice = cluster::dice_odds(rules, &self.board, &self.taken(rules, index));
+            odds.iter_mut().zip(dice).for_each(|(to, share)| *to += share / slots as f64);
+        }
+        odds
+    }
+
+    /// The values slot `index` avoids leading with: the other slots', if the
+    /// rules want them distinct.
+    fn taken(&self, rules: &Rules, index: usize) -> Vec<u32> {
+        let others = self.slots.iter().enumerate().filter(|&(i, _)| i != index && rules.distinct_slots);
+        others.map(|(_, c)| c.lead()).collect()
     }
 
     /// Whether the opening's first move is still to come.

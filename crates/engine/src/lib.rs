@@ -31,7 +31,7 @@ pub use menu::{Menu, Reply};
 pub use runner::{App, Frame, Gpu, run};
 pub use screen::{Anchor, EM, Screen};
 pub use shapes::{Shapes, Styled, View, rgb, rgba};
-pub use tune::{Schema, Tunable, Tuner};
+pub use tune::{Bar, Chart, Schema, Tunable, Tuner};
 pub use {egui, glam, wgpu};
 
 /// Leaves the app for `url` (relative to the page): in the browser the tab goes

@@ -17,9 +17,9 @@ use std::f32::consts::{FRAC_PI_2, TAU};
 
 use dice::{Cluster, Game, Mode, Pos, Rules, Step};
 use engine::glam::Vec2;
-use engine::{App, Frame, Input, Screen, Shapes, Tuner, View};
+use engine::{App, Bar, Chart, Frame, Input, Screen, Shapes, Tuner, View};
 
-use config::{Config, Custom};
+use config::{Config, Custom, PULL_ODDS};
 use look::*;
 use menu::{Action, Card, Info, ModeMenu};
 use player::{Fx, Player};
@@ -348,6 +348,34 @@ impl DiceApp {
         self.refresh_info();
     }
 
+    /// Shows the next pull's odds in the panel: each value's share of the dice
+    /// dealt on this board, marked with what it would be if the board's mix
+    /// didn't count, and the chance of each cluster size.
+    fn chart_odds(&mut self) {
+        if !self.menu.dev {
+            return;
+        }
+        let rules = &self.game.rules;
+        let odds = self.game.pull_odds();
+        let marks =
+            (rules.board_match > 0.0).then(|| self.game.pull_odds_by(&Rules { board_match: 0.0, ..rules.clone() }));
+        // Values up to the board's top, even when the headroom rules them out.
+        let values = odds.len().max(self.game.board().top() as usize);
+        let share = |odds: &[f64], i: usize| odds.get(i).copied().unwrap_or(0.0) as f32;
+        let bars = (0..values).map(|i| Bar {
+            label: (i + 1).to_string(),
+            share: share(&odds, i),
+            mark: marks.as_ref().map(|m| share(m, i)),
+            color: die_color(i as u32 + 1),
+        });
+        let sizes = dice::size_weights(rules);
+        let total: f64 = sizes.iter().sum();
+        let names = ["1 die", "2 dice", "3 dice"];
+        let parts = names.iter().zip(sizes).map(|(name, w)| (name.to_string(), (w / total) as f32)).collect();
+        let chart = Chart { bars: bars.collect(), mark: "without the board", parts };
+        self.tuner.set_chart(PULL_ODDS, chart);
+    }
+
     fn draw_cluster(&self, s: &mut Shapes, cluster: &Cluster, center: Vec2, pitch: f32, angle: f32, alpha: f32) {
         let c = &self.tuner.current;
         let r = Vec2::from_angle(angle);
@@ -446,6 +474,7 @@ impl App for DiceApp {
         }
         self.time += dt;
         self.sync_rules();
+        self.chart_odds();
         let c = &self.tuner.current;
         if let Hand::Returning { slot, pos, vel, .. } = &mut self.hand {
             let home = self.staging.centers[*slot];
@@ -718,6 +747,19 @@ fn main() {
                 engine::headless::snapshot_strip(&mut app, 375, 812, &[0.5], file.as_ref());
                 println!("wrote {file}");
             }
+            return;
+        }
+        // The config panel some moves into a game, open, and the pull odds
+        // pinned with it shut, in <file>-pinned.png.
+        if let Some(i) = args.iter().position(|a| a == "--snapshot-panel") {
+            let mut app = played(Mode::Packed, Custom::default(), 60, &set);
+            app.menu.dev = true;
+            app.update(0.0);
+            engine::headless::snapshot_panel(&mut app, (375.0, 812.0), true, path(i).as_ref());
+            app.tuner.pin(PULL_ODDS);
+            let pinned = path(i).replace(".png", "-pinned.png");
+            engine::headless::snapshot_panel(&mut app, (375.0, 812.0), false, pinned.as_ref());
+            println!("wrote {} and {pinned}", path(i));
             return;
         }
         if let Some(i) = args.iter().position(|a| a == "--snapshot-drag") {

@@ -246,6 +246,144 @@ impl Panel {
     }
 }
 
+/// Renders `app`'s panel, or with `open` false its pinned cards, on a
+/// `w` × `h` screen at double density, to look at. TAP=x,y in the environment
+/// taps there first, and SCROLL=points scrolls the cards down.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn snapshot<A: App>(app: &mut A, (w, h): (f32, f32), open: bool, path: &std::path::Path) {
+    let ppp = 2.0;
+    let ctx = Context::default();
+    Panel::style(&ctx);
+    let mut panel = Panel::unsaved();
+    let mut time = 0.0;
+    let mut run = |events: Vec<egui::Event>, panel: &mut Panel| {
+        time += 1.0 / 60.0;
+        let mut raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
+            time: Some(time),
+            events,
+            ..Default::default()
+        };
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
+        ctx.run_ui(raw, |ui| panel.show(ui.ctx(), app))
+    };
+    let mut textures = Vec::new();
+    for _ in 0..3 {
+        textures.push(run(vec![], &mut panel).textures_delta);
+    }
+    panel.open = open;
+    // Long enough for the panel to fade in.
+    for _ in 0..30 {
+        textures.push(run(vec![egui::Event::PointerGone], &mut panel).textures_delta);
+    }
+    // TAP=x,y taps there, to select a card.
+    if let Some((x, y)) = std::env::var("TAP").ok().as_deref().and_then(|s| s.split_once(',')) {
+        let pos = Pos2::new(x.parse().unwrap(), y.parse().unwrap());
+        let press = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        };
+        for events in
+            [vec![egui::Event::PointerMoved(pos), press(true)], vec![press(false), egui::Event::PointerGone], vec![]]
+        {
+            textures.push(run(events, &mut panel).textures_delta);
+        }
+    }
+    // SCROLL=points scrolls the field down first.
+    let scroll: f32 = std::env::var("SCROLL").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
+    if scroll > 0.0 {
+        let at = Pos2::new(w * 0.5, h * 0.3);
+        let wheel = egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -scroll),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Default::default(),
+        };
+        textures.push(run(vec![egui::Event::PointerMoved(at), wheel], &mut panel).textures_delta);
+        for _ in 0..30 {
+            textures.push(run(vec![], &mut panel).textures_delta);
+        }
+    }
+    let mut out = run(vec![], &mut panel);
+    textures.push(std::mem::take(&mut out.textures_delta));
+
+    let instance = wgpu::Instance::default();
+    let (_adapter, device, queue) = pollster::block_on(crate::gpu::request_device(&instance, None));
+    let format = wgpu::TextureFormat::Rgba8Unorm;
+    let mut renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
+    for mut delta in textures {
+        for (id, ds) in &delta.set {
+            for d in ds {
+                renderer.update_texture(&device, &queue, *id, d);
+            }
+        }
+        delta.clear();
+    }
+    let (pw, ph) = ((w * ppp) as u32, (h * ppp) as u32);
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        label: None,
+        size: wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+        view_formats: &[],
+    });
+    let view = texture.create_view(&Default::default());
+    let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
+    let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [pw, ph], pixels_per_point: out.pixels_per_point };
+    let mut encoder = device.create_command_encoder(&Default::default());
+    renderer.update_buffers(&device, &queue, &mut encoder, &jobs, &screen);
+    {
+        let mut pass = encoder
+            .begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: None,
+                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                    view: &view,
+                    resolve_target: None,
+                    depth_slice: None,
+                    ops: wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.1, g: 0.12, b: 0.16, a: 1.0 }),
+                        store: wgpu::StoreOp::Store,
+                    },
+                })],
+                ..Default::default()
+            })
+            .forget_lifetime();
+        renderer.render(&mut pass, &jobs, &screen);
+    }
+    let row = pw * 4;
+    let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+    let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+        label: None,
+        size: (padded * ph) as u64,
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &buffer,
+            layout: wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(padded), rows_per_image: Some(ph) },
+        },
+        wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
+    );
+    queue.submit([encoder.finish()]);
+    let slice = buffer.slice(..);
+    slice.map_async(wgpu::MapMode::Read, |r| r.expect("map"));
+    device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
+    let data = slice.get_mapped_range().expect("mapped");
+    let mut pixels = Vec::with_capacity((row * ph) as usize);
+    for y in 0..ph as usize {
+        pixels.extend_from_slice(&data[y * padded as usize..y * padded as usize + row as usize]);
+    }
+    image::RgbaImage::from_raw(pw, ph, pixels).unwrap().save(path).unwrap();
+}
+
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
@@ -526,11 +664,9 @@ pub(super) mod tests {
 /// `cargo test -p engine --lib snapshot_phone_panel -- --ignored` writes
 /// `target/panel/phone.png`.
 #[cfg(all(test, not(target_arch = "wasm32")))]
-mod snapshot {
+mod snapshot_test {
     use super::tests::Game;
-    use super::*;
     use crate::tune::Tuner;
-    use egui::{Event, RawInput};
 
     #[test]
     #[ignore]
@@ -538,142 +674,10 @@ mod snapshot {
         // SIZE=1280x800 renders another screen.
         let size = std::env::var("SIZE").unwrap_or("390x844".into());
         let (w, h) = size.split_once('x').expect("SIZE=WxH");
-        let (w, h, ppp): (f32, f32, f32) = (w.parse().unwrap(), h.parse().unwrap(), 2.0);
-        let ctx = Context::default();
-        Panel::style(&ctx);
-        let (mut panel, mut game) = (Panel::unsaved(), Game { tuner: Tuner::unsaved() });
-        let mut time = 0.0;
-        let mut run = |events: Vec<Event>, panel: &mut Panel, game: &mut Game| {
-            time += 1.0 / 60.0;
-            let mut raw = RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(w, h))),
-                time: Some(time),
-                events,
-                ..Default::default()
-            };
-            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(ppp);
-            ctx.run_ui(raw, |ui| panel.show(ui.ctx(), game))
-        };
-        let mut textures = Vec::new();
-        for _ in 0..3 {
-            textures.push(run(vec![], &mut panel, &mut game).textures_delta);
-        }
-        panel.open = true;
+        let mut game = Game { tuner: Tuner::unsaved() };
         game.tuner.current.e = 3;
-        // Long enough for the panel to fade in.
-        for _ in 0..30 {
-            textures.push(run(vec![Event::PointerGone], &mut panel, &mut game).textures_delta);
-        }
-        // TAP=x,y taps there, to select a card.
-        if let Some((x, y)) = std::env::var("TAP").ok().as_deref().and_then(|s| s.split_once(',')) {
-            let pos = Pos2::new(x.parse().unwrap(), y.parse().unwrap());
-            let press = |pressed| Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            };
-            for events in [vec![Event::PointerMoved(pos), press(true)], vec![press(false), Event::PointerGone], vec![]]
-            {
-                textures.push(run(events, &mut panel, &mut game).textures_delta);
-            }
-        }
-        // SCROLL=points scrolls the field down first.
-        let scroll: f32 = std::env::var("SCROLL").ok().and_then(|s| s.parse().ok()).unwrap_or(0.0);
-        if scroll > 0.0 {
-            let at = Pos2::new(w * 0.5, h * 0.3);
-            let wheel = Event::MouseWheel {
-                unit: egui::MouseWheelUnit::Point,
-                delta: vec2(0.0, -scroll),
-                phase: egui::TouchPhase::Move,
-                source: egui::MouseWheelSource::Unknown,
-                modifiers: Default::default(),
-            };
-            textures.push(run(vec![Event::PointerMoved(at), wheel], &mut panel, &mut game).textures_delta);
-            for _ in 0..30 {
-                textures.push(run(vec![], &mut panel, &mut game).textures_delta);
-            }
-        }
-        let mut out = run(vec![], &mut panel, &mut game);
-        textures.push(std::mem::take(&mut out.textures_delta));
-
-        let instance = wgpu::Instance::default();
-        let (_adapter, device, queue) = pollster::block_on(crate::gpu::request_device(&instance, None));
-        let format = wgpu::TextureFormat::Rgba8Unorm;
-        let mut renderer = egui_wgpu::Renderer::new(&device, format, Default::default());
-        for mut delta in textures {
-            for (id, ds) in &delta.set {
-                for d in ds {
-                    renderer.update_texture(&device, &queue, *id, d);
-                }
-            }
-            delta.clear();
-        }
-        let (pw, ph) = ((w * ppp) as u32, (h * ppp) as u32);
-        let texture = device.create_texture(&wgpu::TextureDescriptor {
-            label: None,
-            size: wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&Default::default());
-        let jobs = ctx.tessellate(out.shapes, out.pixels_per_point);
-        let screen = egui_wgpu::ScreenDescriptor { size_in_pixels: [pw, ph], pixels_per_point: out.pixels_per_point };
-        let mut encoder = device.create_command_encoder(&Default::default());
-        renderer.update_buffers(&device, &queue, &mut encoder, &jobs, &screen);
-        {
-            let mut pass = encoder
-                .begin_render_pass(&wgpu::RenderPassDescriptor {
-                    label: None,
-                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view,
-                        resolve_target: None,
-                        depth_slice: None,
-                        ops: wgpu::Operations {
-                            load: wgpu::LoadOp::Clear(wgpu::Color { r: 0.1, g: 0.12, b: 0.16, a: 1.0 }),
-                            store: wgpu::StoreOp::Store,
-                        },
-                    })],
-                    ..Default::default()
-                })
-                .forget_lifetime();
-            renderer.render(&mut pass, &jobs, &screen);
-        }
-        let row = pw * 4;
-        let padded = row.div_ceil(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT) * wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
-        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: None,
-            size: (padded * ph) as u64,
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
-        encoder.copy_texture_to_buffer(
-            texture.as_image_copy(),
-            wgpu::TexelCopyBufferInfo {
-                buffer: &buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(padded),
-                    rows_per_image: Some(ph),
-                },
-            },
-            wgpu::Extent3d { width: pw, height: ph, depth_or_array_layers: 1 },
-        );
-        queue.submit([encoder.finish()]);
-        let slice = buffer.slice(..);
-        slice.map_async(wgpu::MapMode::Read, |r| r.expect("map"));
-        device.poll(wgpu::PollType::wait_indefinitely()).expect("poll");
-        let data = slice.get_mapped_range().expect("mapped");
-        let mut pixels = Vec::with_capacity((row * ph) as usize);
-        for y in 0..ph as usize {
-            pixels.extend_from_slice(&data[y * padded as usize..y * padded as usize + row as usize]);
-        }
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/panel");
         std::fs::create_dir_all(&dir).unwrap();
-        image::RgbaImage::from_raw(pw, ph, pixels).unwrap().save(dir.join("phone.png")).unwrap();
+        super::snapshot(&mut game, (w.parse().unwrap(), h.parse().unwrap()), true, &dir.join("phone.png"));
     }
 }
