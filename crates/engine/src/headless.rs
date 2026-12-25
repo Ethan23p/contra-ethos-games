@@ -6,6 +6,7 @@ use std::path::Path;
 use glam::Vec2;
 
 use crate::gpu::request_device;
+pub use crate::panel::snapshot as snapshot_panel;
 use crate::runner::{App, Frame, Gpu};
 use crate::shapes::{ShapeRenderer, Shapes, View};
 

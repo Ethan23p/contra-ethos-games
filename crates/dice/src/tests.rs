@@ -463,6 +463,35 @@ fn spawn_distribution_board_match_keeps_the_variety_rules() {
     }
 }
 
+#[test]
+fn spawn_distribution_dice_odds_are_what_gets_dealt() {
+    let boards = [
+        Board::parse(&["1 1 1 . .", "1 1 . . .", ". . 2 2 2", ". . . . .", "4 4 . . 6"]),
+        Board::parse(&["1 1 . . .", ". . . . .", "5 . . . .", ". . . . .", ". . . . ."]),
+        topped(1),
+    ];
+    let default = Rules::default;
+    let rules = [
+        default(),
+        Rules { board_match: 1.0, ..default() },
+        Rules { board_match: 0.5, uniformity: 0.3, value_ratio: 0.5, headroom: 0, ..default() },
+        Rules { one_pair: false, cluster_size: 2.6, ..default() },
+        Rules { one_pair: false, no_repeat: false, cluster_size: 3.0, ..default() },
+        Rules { largest: 2, value_ratio: 1.3, ..default() },
+    ];
+    for (board, rules, taken) in
+        boards.iter().flat_map(|b| rules.iter().flat_map(move |r| [(b, r, vec![]), (b, r, vec![1, 3])]))
+    {
+        let mut rng = Rng::new(7);
+        let dealt: Vec<_> = (0..8000).map(|_| cluster::spawn(rules, &mut rng, board, &taken)).collect();
+        let odds = cluster::dice_odds(rules, board, &taken);
+        assert!((odds.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+        for (v, (share, expect)) in (1..).zip(shares(&dealt).iter().zip(odds.iter().chain(&[0.0; 12]))) {
+            assert!((share - expect).abs() < 0.02, "{v}: {share} vs {expect}, {rules:?}, taken {taken:?}\n{board:?}");
+        }
+    }
+}
+
 // Supply
 
 #[test]
