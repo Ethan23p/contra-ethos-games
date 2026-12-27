@@ -531,15 +531,17 @@ impl App for BlobApp {
                     let fade = 1.0 - k;
                     let gold = look::gold();
                     s.circle(at, drawn * (1.0 + 11.0 * ease), rgba(BG, 0.0))
-                        .outline(drawn * 0.3 * fade + 0.5, [gold[0], gold[1], gold[2], 0.7 * fade])
+                        .outline(drawn * 0.3 * fade + 0.5, [gold[0], gold[1], gold[2], c.nova_wave * fade])
                         .soft(drawn * 0.25);
                     let k2 = ((now - t - 0.12) / 1.2).clamp(0.0, 1.0);
                     let ease2 = 1.0 - (1.0 - k2).powi(3);
-                    s.circle(at, drawn * (1.0 + 7.0 * ease2), rgba(BG, 0.0)).outline(1.5, rgba(TEXT, 0.5 * (1.0 - k2)));
+                    s.circle(at, drawn * (1.0 + 7.0 * ease2), rgba(BG, 0.0))
+                        .outline(1.5, rgba(TEXT, c.nova_wave * 0.7 * (1.0 - k2)));
                     // A flash where the last blob was.
                     let f = ((now - t) / 0.3).min(1.0);
                     let shine = look::shine();
-                    s.circle(at, drawn * (1.0 + 1.6 * f), [shine[0], shine[1], shine[2], 0.8 * (1.0 - f)]).soft(drawn);
+                    s.circle(at, drawn * (1.0 + 1.6 * f), [shine[0], shine[1], shine[2], c.nova_flash * (1.0 - f)])
+                        .soft(drawn);
                 }
                 Flash::Exclude { at, group, value } => look::leaving(s, &c, at, drawn, group, value, k),
                 Flash::Pop { .. } | Flash::Left { .. } => {}
@@ -956,7 +958,7 @@ mod tests {
     #[test]
     fn flair_ships_off_and_is_on_in_dev() {
         let c = Config::default();
-        assert_eq!([c.nova_freeze, c.nova_dim, c.nova_rays, c.nova_shake], [0.0; 4]);
+        assert_eq!([c.nova_freeze, c.nova_dim, c.nova_rays, c.nova_glow, c.nova_shake], [0.0; 5]);
         assert_eq!([c.exclude_freeze, c.exclude_dim, c.exclude_flash, c.exclude_strike, c.exclude_shake], [0.0; 5]);
         assert!(c.nova_sparks == 0 && c.exclude_shards == 0 && !c.exclude_label);
         let d = Config::in_dev();

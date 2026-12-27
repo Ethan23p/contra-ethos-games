@@ -113,6 +113,12 @@ pub struct Config {
     pub nova_freeze: f32,
     pub nova_dim: f32,
     pub nova_rays: f32,
+    /// The light the last blob gathers while frozen.
+    pub nova_glow: f32,
+    /// The burst every nova has, on as shipped: the flash where the last blob
+    /// was, and the shockwave.
+    pub nova_flash: f32,
+    pub nova_wave: f32,
     pub nova_sparks: i32,
     pub nova_shake: f32,
     /// Exclusion flair, all off as shipped: the freeze, dim and shake as for a
@@ -244,6 +250,9 @@ impl Config {
             nova_freeze: 0.0,
             nova_dim: 0.0,
             nova_rays: 0.0,
+            nova_glow: 0.0,
+            nova_flash: 0.8,
+            nova_wave: 0.7,
             nova_sparks: 0,
             nova_shake: 0.0,
             exclude_freeze: 0.0,
@@ -278,6 +287,7 @@ impl Config {
             nova_freeze: 0.45,
             nova_dim: 0.6,
             nova_rays: 0.55,
+            nova_glow: 1.0,
             nova_sparks: 26,
             nova_shake: 0.5,
             exclude_freeze: 0.3,
@@ -468,6 +478,9 @@ impl Tunable for Config {
         s.group("Nova flair")
             .float("nova_freeze", "Freeze frame", "s", 0.0..=3.0, 0.01, |c| &mut c.nova_freeze)
             .float("nova_dim", "Dim everything else", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_dim)
+            .float("nova_glow", "Glow while frozen", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_glow)
+            .float("nova_flash", "Burst flash", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_flash)
+            .float("nova_wave", "Shockwave", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_wave)
             .float("nova_rays", "Rays", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_rays)
             .int("nova_sparks", "Glints thrown", "", 0..=200, |c| &mut c.nova_sparks)
             .float("nova_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.nova_shake);
