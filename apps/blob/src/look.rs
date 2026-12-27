@@ -21,7 +21,7 @@ pub const BG: &str = role::BACKGROUND;
 pub const LINE: &str = role::LINE;
 pub const DIM: &str = role::DIM;
 pub const TEXT: &str = role::TEXT;
-const GOLD: &str = role::GOLD;
+pub const GOLD: &str = role::GOLD;
 const SHINE: &str = role::SHINE;
 /// Digits: light or dark, whichever reads best on the blob.
 const DIGITS: [&str; 2] = [role::TEXT, role::INK];
