@@ -192,8 +192,19 @@ impl Stage {
                 }
                 Event::Scored { points, combo, at, .. } => Flash::Pop { at, points, combo },
                 Event::Excluded { group, value, at, .. } => {
+                    let drops = c.exclude_drops.max(0) as usize;
                     let color = look::grey(look::blob_color(group, value), 0.6);
-                    self.drops.burst(&mut self.fx, at, r * 0.7, 5, (25.0, 70.0), (0.12, 0.2), color, self.time, 0.6);
+                    self.drops.burst(
+                        &mut self.fx,
+                        at,
+                        r * 0.7,
+                        drops,
+                        (25.0, 70.0),
+                        (0.12, 0.2),
+                        color,
+                        self.time,
+                        0.6,
+                    );
                     let (shards, color) = (c.exclude_shards.max(0) as usize, look::blob_color(group, value));
                     let speed = (120.0, 380.0);
                     self.drops.burst(&mut self.fx, at, r * 0.9, shards, speed, (0.1, 0.24), color, self.time, 0.7);
@@ -209,7 +220,7 @@ impl Stage {
                         &mut self.fx,
                         at,
                         r,
-                        22,
+                        c.nova_drops.max(0) as usize,
                         (260.0, 560.0),
                         (0.12, 0.26),
                         look::gold(),
@@ -346,7 +357,7 @@ impl Stage {
                 Flash::Ring { at, color, size } => {
                     let fade = 1.0 - k;
                     let mut glow = color;
-                    glow[3] = 0.35 * fade * fade;
+                    glow[3] = c.merge_ring * fade * fade;
                     s.circle(at, size * (1.0 + 0.9 * ease), rgba(BG, 0.0))
                         .outline(drawn * 0.22 * fade + 0.5, glow)
                         .soft(drawn * 0.18);
@@ -424,16 +435,16 @@ impl Stage {
             if frozen && matches!(flash, Flash::Pop { .. }) && self.flashes.iter().any(nova) {
                 continue;
             }
-            let (at, text, size) = match *flash {
+            let (at, text, size, most) = match *flash {
                 Flash::Pop { at, ref points, combo } if combo > 1 => {
-                    (at, format!("+{} ×{combo}", abbreviate(points)), r * 0.8)
+                    (at, format!("+{} ×{combo}", abbreviate(points)), r * 0.8, c.merge_points)
                 }
-                Flash::Pop { at, ref points, .. } => (at, format!("+{}", abbreviate(points)), r * 0.8),
-                Flash::Nova { at, bonus, .. } => (at, format!("NOVA +{}", abbreviate(bonus)), r * 1.3),
+                Flash::Pop { at, ref points, .. } => (at, format!("+{}", abbreviate(points)), r * 0.8, c.merge_points),
+                Flash::Nova { at, bonus, .. } => (at, format!("NOVA +{}", abbreviate(bonus)), r * 1.3, c.nova_name),
                 _ => continue,
             };
             let ease = 1.0 - (1.0 - k).powi(3);
-            s.text(at - Vec2::new(0.0, r * (1.2 + 1.5 * ease)), size, &text, rgba(TEXT, 1.0 - k * k));
+            s.text(at - Vec2::new(0.0, r * (1.2 + 1.5 * ease)), size, &text, rgba(TEXT, most * (1.0 - k * k)));
         }
 
         // Which values left the pool, along the top of the rim.
