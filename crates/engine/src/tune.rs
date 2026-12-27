@@ -165,10 +165,19 @@ struct ChartCard {
 pub struct Schema<C> {
     fields: Vec<Field<C>>,
     charts: Vec<ChartCard>,
+    views: &'static [&'static str],
     group: &'static str,
 }
 
 impl<C> Schema<C> {
+    /// The app's views, the default first: a card at the top of the panel
+    /// switches between them, and [`Tuner::view`] says which one is picked.
+    /// It isn't a tunable: no profile holds it, and a visit starts on the first.
+    pub fn views(&mut self, names: &'static [&'static str]) -> &mut Self {
+        self.views = names;
+        self
+    }
+
     pub fn group(&mut self, name: &'static str) -> &mut Self {
         self.group = name;
         self
@@ -267,6 +276,9 @@ pub struct Tuner<C: Tunable> {
     pub current: C,
     fields: Vec<Field<C>>,
     charts: Vec<ChartCard>,
+    views: &'static [&'static str],
+    /// The view picked, an index into [`Schema::views`].
+    pub view: usize,
     profiles: Vec<Profile<C>>,
     selected: usize,
     pinned: Vec<bool>,
@@ -312,7 +324,7 @@ impl<C: Tunable> Tuner<C> {
 
     /// Shipped values and built-in profiles only; saves nothing (tests, snapshots).
     pub fn unsaved() -> Self {
-        let mut schema = Schema { fields: Vec::new(), charts: Vec::new(), group: "General" };
+        let mut schema = Schema { fields: Vec::new(), charts: Vec::new(), views: &[], group: "General" };
         C::schema(&mut schema);
         let mut profiles = vec![Profile { name: "Shipped".into(), values: C::default(), builtin: true, saved: true }];
         for (name, values) in C::presets() {
@@ -323,6 +335,8 @@ impl<C: Tunable> Tuner<C> {
             pinned: vec![false; schema.fields.len()],
             fields: schema.fields,
             charts: schema.charts,
+            views: schema.views,
+            view: 0,
             profiles,
             selected: 0,
             startup: None,
@@ -609,6 +623,10 @@ impl<C: Tunable> Tuner<C> {
 impl<C: Tunable> Tuner<C> {
     /// The cards, every one or only the pinned, under their group headings.
     fn cards(&mut self, ui: &mut Ui, only_pinned: bool) {
+        if !only_pinned && !self.views.is_empty() {
+            ui.add_space(6.0);
+            view_card(ui, self.views, &mut self.view);
+        }
         let Self { fields, charts, pinned, current, profiles, selected, active, folded, .. } = self;
         let profile = &mut profiles[*selected];
         let mut out = CardOut::default();
@@ -941,6 +959,21 @@ fn card<C>(
     }
     ui.add_space(4.0);
     out
+}
+
+/// The card that switches the app's view.
+fn view_card(ui: &mut Ui, views: &[&str], view: &mut usize) {
+    let frame = egui::Frame::new().fill(card_fill()).corner_radius(10.0);
+    frame.inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
+        ui.set_width(ui.available_width());
+        ui.label(RichText::new("View").strong());
+        ui.horizontal_wrapped(|ui| {
+            for (i, name) in views.iter().enumerate() {
+                ui.selectable_value(view, i, *name);
+            }
+        });
+    });
+    ui.add_space(4.0);
 }
 
 /// A chart's card: the label and the pin, then the bars, then the parts.

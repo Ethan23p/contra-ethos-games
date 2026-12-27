@@ -76,6 +76,9 @@ impl Default for View {
     }
 }
 
+/// A pixel rectangle, (top left, bottom right), or the whole target.
+pub type Clip = Option<(Vec2, Vec2)>;
+
 /// Which pipeline a run of draws goes through.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum Layer {
@@ -88,11 +91,14 @@ pub struct Shapes {
     pub clear: [f32; 4],
     /// Applied to everything pushed after it is set.
     pub view: View,
+    /// Everything pushed after it is set shows only inside this rectangle.
+    /// Each change of clip costs a draw call.
+    pub clip: Clip,
     pub(crate) instances: Vec<Instance>,
     pub(crate) goo_instances: Vec<GooInstance>,
     pub(crate) goo_members: Vec<[f32; 4]>,
-    /// Runs of instances in draw order, each through one pipeline.
-    pub(crate) batches: Vec<(Layer, Range<u32>)>,
+    /// Runs of instances in draw order, each through one pipeline and one clip.
+    pub(crate) batches: Vec<(Layer, Range<u32>, Clip)>,
 }
 
 impl Default for Shapes {
@@ -100,6 +106,7 @@ impl Default for Shapes {
         Self {
             clear: crate::palette::color(crate::palette::role::BACKGROUND),
             view: View::PIXELS,
+            clip: None,
             instances: Vec::new(),
             goo_instances: Vec::new(),
             goo_members: Vec::new(),
@@ -171,12 +178,12 @@ impl Shapes {
     }
 
     /// Records that instances `start..end` of `layer` were just pushed,
-    /// extending the last batch when it's the same layer.
+    /// extending the last batch when it's the same layer and clip.
     pub(crate) fn mark(&mut self, layer: Layer, start: usize, end: usize) {
         let (start, end) = (start as u32, end as u32);
         match self.batches.last_mut() {
-            Some((l, range)) if *l == layer && range.end == start => range.end = end,
-            _ => self.batches.push((layer, start..end)),
+            Some((l, range, clip)) if *l == layer && *clip == self.clip && range.end == start => range.end = end,
+            _ => self.batches.push((layer, start..end, self.clip)),
         }
     }
 
@@ -185,6 +192,7 @@ impl Shapes {
         self.goo_instances.clear();
         self.goo_members.clear();
         self.batches.clear();
+        self.clip = None;
     }
 }
 
@@ -449,7 +457,15 @@ impl ShapeRenderer {
             ..Default::default()
         });
         let mut bound = None;
-        for (layer, range) in &shapes.batches {
+        for (layer, range, clip) in &shapes.batches {
+            // The scissor must stay inside the target.
+            let (min, max) = clip.unwrap_or((Vec2::ZERO, size));
+            let min = min.round().clamp(Vec2::ZERO, size).as_uvec2();
+            let max = max.round().clamp(Vec2::ZERO, size).as_uvec2();
+            if max.x <= min.x || max.y <= min.y {
+                continue;
+            }
+            pass.set_scissor_rect(min.x, min.y, max.x - min.x, max.y - min.y);
             if bound != Some(*layer) {
                 match layer {
                     Layer::Shapes => {

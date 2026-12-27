@@ -9,7 +9,7 @@ use std::sync::Arc;
 use glam::Vec2;
 use web_time::Instant;
 use winit::application::ApplicationHandler;
-use winit::event::{ElementState, MouseButton, TouchPhase, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, TouchPhase, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop, EventLoopProxy};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
@@ -113,6 +113,9 @@ pub trait App: 'static {
 /// The longest stretch one frame may simulate, so a stall (a breakpoint, a tab
 /// in the background) doesn't turn into a burst of thousands of steps.
 const MAX_CATCH_UP: f32 = 0.25;
+
+/// How far one notch of a wheel scrolls, in ems.
+const WHEEL_LINE: f32 = 3.0;
 
 pub fn run<A: App>(app: A) {
     #[cfg(target_arch = "wasm32")]
@@ -376,6 +379,16 @@ impl<A: App> ApplicationHandler<Graphics> for Runner<A> {
                 let overlay = self.dev.as_ref().is_some_and(|d| d.takes(pos));
                 if !overlay {
                     self.app.input(Input::Secondary(pos), &frame);
+                }
+            }
+            WindowEvent::MouseWheel { delta, .. } => {
+                let frame = self.frame_info(0.0);
+                let by = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => Vec2::new(x, y) * frame.screen().em(WHEEL_LINE),
+                    MouseScrollDelta::PixelDelta(d) => Vec2::new(d.x as f32, d.y as f32),
+                };
+                if !self.dev.as_ref().is_some_and(|d| d.takes(self.mouse)) {
+                    self.app.input(Input::Scroll(by), &frame);
                 }
             }
             WindowEvent::Touch(t) => {

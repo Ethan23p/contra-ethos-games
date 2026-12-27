@@ -9,16 +9,20 @@
 
 mod config;
 mod look;
+mod stage;
+mod zoo;
 
-use std::collections::{HashMap, VecDeque};
-
-use blob::{BigUint, Event, Game, Rng, Value};
+#[cfg(not(target_arch = "wasm32"))]
+use blob::Value;
+use blob::{BigUint, Game, Rng};
 use engine::glam::Vec2;
-use engine::number::{abbreviate, abbreviate_past};
+use engine::number::abbreviate_past;
 use engine::{Anchor, App, Frame, Input, Menu, Phase, Reply, Screen, Shapes, Tuner, View};
 
-use config::Config;
-use look::{BG, Birth, DIM, Drawn, Drops, GOLD, LINE, RED, TEXT, rgb, rgba};
+use config::{Config, PLAY, ZOO};
+use look::{BG, DIM, TEXT, rgb};
+use stage::{SCORE_DIGITS, Stage};
+use zoo::Zoo;
 
 /// Height of the readout at the top, in ems; the pool's blobs hang below it.
 const READOUT: f32 = 3.5;
@@ -36,32 +40,13 @@ const SAVE_EVERY: f32 = 0.5;
 
 struct BlobApp {
     tuner: Tuner<Config>,
-    game: Game,
-    /// Seeds each new game.
+    stage: Stage,
+    /// Seeds each new game, and the draw of its colours.
     rng: Rng,
+    colour_rng: Rng,
     view: View,
-    /// Launcher angle, radians from +x.
-    aim: f32,
     /// Whether a press started on the game, so its release launches.
     pressed: bool,
-    /// Positions before the last step, for drawing between steps.
-    prev: HashMap<u32, Vec2>,
-    prev_centre: Vec2,
-    /// Effects in play, with when they started.
-    flashes: Vec<(Flash, f32)>,
-    time: f32,
-    /// When the game ended, so a tap can't restart it by accident.
-    ended: Option<f32>,
-    /// Blobs still making their entrance, with when they were born.
-    born: HashMap<u32, (Birth, f32)>,
-    drops: Drops,
-    /// The last freeze frame, over or not.
-    freeze: Freeze,
-    /// Angles launched at during a freeze, and when the next may leave.
-    held: VecDeque<f32>,
-    next_held: f32,
-    /// Randomness for effects only, apart from the game's.
-    fx: Rng,
     /// The seed of this game's colour draw.
     colours: u64,
     menu: Menu,
@@ -71,102 +56,28 @@ struct BlobApp {
     best: BigUint,
     /// Whether the game is saved as it goes; off for headless snapshots.
     persist: bool,
+    /// When it was last saved, on the stage's clock.
     saved: f32,
+    /// The implementation zoo, there while its view is picked.
+    zoo: Option<Zoo>,
 }
-
-/// The score is written out in full up to this many digits.
-const SCORE_DIGITS: usize = 9;
-
-enum Flash {
-    /// A merge finished: a splash, and the points it scored.
-    Pop {
-        at: Vec2,
-        points: BigUint,
-        combo: u32,
-    },
-    /// A blob below the pool shrinks away.
-    Exclude {
-        at: Vec2,
-        group: u8,
-        value: Value,
-    },
-    Nova {
-        at: Vec2,
-        group: u8,
-        value: Value,
-        bonus: u64,
-    },
-    /// A value left the pool: named above the field.
-    Left {
-        value: Value,
-    },
-    /// A merge's splash ring, apart from the points so it can be brief.
-    Ring {
-        at: Vec2,
-        color: [f32; 4],
-        size: f32,
-    },
-}
-
-impl Flash {
-    fn life(&self) -> f32 {
-        match self {
-            Flash::Pop { .. } => 0.8,
-            Flash::Exclude { .. } => 0.5,
-            Flash::Nova { .. } | Flash::Left { .. } => 1.6,
-            Flash::Ring { .. } => 0.45,
-        }
-    }
-}
-
-/// A freeze frame: the game and its clock stand still while this runs down.
-/// The clock stops the moment the freeze's events happened, so their effects
-/// wait at their first instant and play out when the game moves again.
-#[derive(Clone, Copy)]
-struct Freeze {
-    /// The game's clock when it froze.
-    at: f32,
-    length: f32,
-    elapsed: f32,
-}
-
-impl Freeze {
-    fn on(&self) -> bool {
-        self.elapsed < self.length
-    }
-}
-
-/// Launches made during a freeze leave this far apart once it ends, s.
-const HELD_APART: f32 = 0.06;
 
 impl BlobApp {
     fn new(tuner: Tuner<Config>, seed: u64) -> Self {
-        let c = &tuner.current;
-        let game = Game::new(&c.physics(), c.rules(), seed);
         let mut app = Self {
+            stage: Stage::new(&tuner.current, seed),
             tuner,
-            game,
             rng: Rng::new(seed),
+            colour_rng: Rng::new(seed ^ 0x5eed),
             view: View::PIXELS,
-            aim: std::f32::consts::FRAC_PI_2,
             pressed: false,
-            prev: HashMap::new(),
-            prev_centre: Vec2::ZERO,
-            flashes: Vec::new(),
-            time: 0.0,
-            ended: None,
-            born: HashMap::new(),
-            drops: Drops(Vec::new()),
-            freeze: Freeze { at: 0.0, length: 0.0, elapsed: 0.0 },
-            held: VecDeque::new(),
-            next_held: 0.0,
-            fx: Rng::new(seed ^ 0x5eed),
             colours: 0,
             menu: Menu::new(Anchor::TOP, Vec2::new(0.0, 1.75), engine::version::current(VERSIONS)),
             band: 0.0,
             best: BigUint::ZERO,
             persist: false,
             saved: 0.0,
+            zoo: None,
         };
         app.reset();
         app
@@ -178,25 +89,24 @@ impl BlobApp {
         let rules = self.tuner.current.rules();
         let saved = engine::tune::storage::load(SAVE_KEY).and_then(|text| Game::from_save(rules, &text));
         if let Some(game) = saved {
-            self.game = game;
+            self.stage = Stage::with(game, self.rng.next_u64());
+            // It was already there, so nothing grows in.
+            self.stage.born.clear();
             if let Some(seed) = engine::tune::storage::load(COLOURS_KEY).and_then(|t| t.trim().parse().ok()) {
                 self.colours = seed;
                 look::draw_group_colours(seed);
             }
-            self.born.clear();
-            self.prev.clear();
-            self.prev_centre = self.game.field.centre;
         }
         // Without a best yet, the game under way is the best so far.
         let best = engine::tune::storage::load(BEST_KEY).and_then(|t| t.trim().parse().ok());
-        self.best = best.unwrap_or_else(|| self.game.score.clone());
+        self.best = best.unwrap_or_else(|| self.stage.game.score.clone());
         self
     }
 
     fn save(&mut self) {
-        self.saved = self.time;
+        self.saved = self.stage.time;
         if self.persist {
-            engine::tune::storage::save(SAVE_KEY, &self.game.to_save());
+            engine::tune::storage::save(SAVE_KEY, &self.stage.game.to_save());
             engine::tune::storage::save(COLOURS_KEY, &self.colours.to_string());
             engine::tune::storage::save(BEST_KEY, &self.best.to_string());
         }
@@ -209,110 +119,45 @@ impl BlobApp {
     }
 
     fn reset(&mut self) {
-        let c = &self.tuner.current;
-        self.game = Game::new(&c.physics(), c.rules(), self.rng.next_u64());
-        self.colours = self.fx.next_u64();
+        // The launcher stays where the player left it.
+        let aim = self.stage.aim;
+        self.stage = Stage::new(&self.tuner.current, self.rng.next_u64());
+        self.stage.aim = aim;
+        self.colours = self.colour_rng.next_u64();
         look::draw_group_colours(self.colours);
-        self.prev.clear();
-        self.flashes.clear();
-        self.drops.0.clear();
-        self.freeze.length = 0.0;
-        self.held.clear();
-        self.ended = None;
-        // The opening blobs grow in, outward from the centre.
-        let centre = self.game.field.centre;
-        self.born = self
-            .game
-            .field
-            .blobs
-            .iter()
-            .map(|b| (b.id, (Birth::Spawn { delay: b.pos.distance(centre) / 700.0 }, self.time)))
-            .collect();
         self.save();
-    }
-
-    /// Launches where the launcher points. During a freeze the launch is held,
-    /// so tapping through one loses nothing.
-    fn launch(&mut self) {
-        if self.freeze.on() || !self.held.is_empty() {
-            self.held.push_back(self.aim);
-        } else {
-            self.game.launch(&self.tuner.current.physics(), self.aim);
-        }
-    }
-
-    /// Time since `t`, counting the freeze that began then.
-    fn since(&self, t: f32) -> f32 {
-        self.time - t + if t == self.freeze.at { self.freeze.elapsed } else { 0.0 }
     }
 
     /// A release launches; once the game is over, it starts the next after a
     /// moment.
     fn release(&mut self) {
-        match self.ended {
-            Some(t) if self.time - t > 1.0 => self.reset(),
+        match self.stage.ended {
+            Some(t) if self.stage.time - t > 1.0 => self.reset(),
             Some(_) => {}
-            None => self.launch(),
+            None => self.stage.launch(&self.tuner.current),
         }
     }
 
     fn aim_at(&mut self, screen: Vec2) {
-        let d = self.view.to_world(screen) - self.game.field.centre;
+        let d = self.view.to_world(screen) - self.stage.game.field.centre;
         if d.length() > 1e-3 {
-            self.aim = d.y.atan2(d.x);
+            self.stage.aim = d.y.atan2(d.x);
         }
     }
 
-    /// What a nova or an exclusion puts over the field: everything else dims,
-    /// and the blobs it's about stand out. Draws nothing with the flair off.
-    fn flair(&self, s: &mut Shapes, c: &Config, screen: Screen, drawn: f32) {
-        let frozen = self.freeze.on();
-        // The dim comes in fast, and lifts as the game moves again.
-        let dim = self.flashes.iter().map(|(f, t)| {
-            let most = match f {
-                Flash::Nova { .. } => c.nova_dim,
-                Flash::Exclude { .. } => c.exclude_dim,
-                _ => 0.0,
-            };
-            most * (self.since(*t) / 0.06).min(1.0) * (1.0 - (self.time - t) / 0.4).max(0.0)
-        });
-        let dim = dim.fold(0.0, f32::max);
-        if dim > 0.0 {
-            let view = std::mem::replace(&mut s.view, View::PIXELS);
-            s.rect(screen.size * 0.5, screen.size, rgba(BG, dim));
-            s.view = view;
+    /// Opens or shuts the zoo as the panel's View card says. The panel is how
+    /// to leave the zoo, so with Dev mode off there's only the game.
+    fn pick_view(&mut self) {
+        if !self.menu.dev && self.persist {
+            self.tuner.view = PLAY;
         }
-        for (flash, t) in &self.flashes {
-            let (since, gone) = (self.since(*t), self.time - t);
-            let held = frozen && *t == self.freeze.at;
-            // How far through its own freeze it is; 1 once the game moves.
-            let k = if held { self.freeze.elapsed / self.freeze.length } else { 1.0 };
-            match *flash {
-                Flash::Nova { at, group, value, .. } => {
-                    let fade = (1.0 - gone / 0.5).max(0.0);
-                    let reach = drawn * (1.5 + 4.5 * k * k + 9.0 * gone);
-                    look::rays(s, at, reach, 0.9 * since, c.nova_rays * fade * k);
-                    if held {
-                        // The last blob gathers light until it bursts.
-                        look::charging(s, c, at, drawn, group, value, k);
-                    }
-                }
-                Flash::Exclude { at, group, value } => {
-                    if held || (dim > 0.0 && gone < flash.life()) {
-                        look::leaving(s, c, at, drawn, group, value, gone / flash.life());
-                    }
-                    if held {
-                        look::number(s, c, at, drawn, look::blob_color(group, value), value, false, 1.0);
-                    }
-                    let fade = (1.0 - gone / 0.25).max(0.0);
-                    let blink = c.exclude_flash * (1.0 - since / 0.18).max(0.0);
-                    if blink > 0.0 {
-                        s.circle(at, drawn, rgba(TEXT, blink)).soft(drawn * 0.1);
-                    }
-                    look::strike(s, at, drawn, (since - 0.05) / 0.1, c.exclude_strike * fade);
-                }
-                _ => {}
+        match (&self.zoo, self.tuner.view == ZOO) {
+            (None, true) => {
+                self.pressed = false;
+                self.zoo = Some(Zoo::new(&self.tuner.current));
             }
+            (Some(_), false) => self.zoo = None,
+            _ => {}
         }
     }
 
@@ -336,9 +181,14 @@ impl App for BlobApp {
             }
             Reply::NewGame => {
                 self.pressed = false;
+                self.tuner.view = PLAY;
                 self.reset();
                 return;
             }
+        }
+        if let Some(zoo) = &mut self.zoo {
+            zoo.input(input);
+            return;
         }
         if let Input::Pointer(p) = input {
             match p.phase {
@@ -359,109 +209,44 @@ impl App for BlobApp {
     }
 
     fn update(&mut self, dt: f32) {
+        self.pick_view();
         if self.menu.open {
-            // Paused: nothing left to draw between.
-            self.prev.clear();
-            self.prev_centre = self.game.field.centre;
+            self.stage.still();
+            if let Some(zoo) = &mut self.zoo {
+                zoo.still();
+            }
             return;
         }
-        if self.freeze.on() {
-            self.freeze.elapsed += dt;
-            self.prev.clear();
-            self.prev_centre = self.game.field.centre;
+        if let Some(zoo) = &mut self.zoo {
+            // The game waits, as it does behind the menu.
+            self.stage.still();
+            zoo.update(&self.tuner.current, dt);
             return;
         }
-        self.time += dt;
-        let physics = self.tuner.current.physics();
-        if self.time >= self.next_held
-            && let Some(aim) = self.held.pop_front()
-        {
-            self.game.launch(&physics, aim);
-            self.next_held = self.time + HELD_APART;
-        }
-        self.game.rules = self.tuner.current.rules();
-        self.prev = self.game.field.blobs.iter().map(|b| (b.id, b.pos)).collect();
-        self.prev_centre = self.game.field.centre;
-        let score = self.game.score.clone();
-        self.game.step(&physics, dt);
+        let (score, over) = (self.stage.game.score.clone(), self.stage.ended.is_some());
+        self.stage.update(&self.tuner.current, dt);
         // Only on scoring, so a best just reset stays gone until then.
-        if self.game.score > score && self.game.score > self.best {
-            self.best = self.game.score.clone();
+        if self.stage.game.score > score && self.stage.game.score > self.best {
+            self.best = self.stage.game.score.clone();
         }
-        let c = self.tuner.current.clone();
-        let r = c.radius * c.drawn;
-        let mut freeze = 0.0f32;
-        for e in self.game.take_events() {
-            let flash = match e {
-                Event::Merged { blob, count, at, .. } => {
-                    self.born.insert(blob, (Birth::Pop, self.time));
-                    let Some(b) = self.game.field.blob(blob) else { continue };
-                    let color = look::blob_color(b.group, b.value);
-                    Flash::Ring { at, color, size: r * (1.0 + 0.25 * count as f32) }
-                }
-                Event::Scored { points, combo, at, .. } => Flash::Pop { at, points, combo },
-                Event::Excluded { group, value, at, .. } => {
-                    let color = look::grey(look::blob_color(group, value), 0.6);
-                    self.drops.burst(&mut self.fx, at, r * 0.7, 5, (25.0, 70.0), (0.12, 0.2), color, self.time, 0.6);
-                    let (shards, color) = (c.exclude_shards.max(0) as usize, look::blob_color(group, value));
-                    let speed = (120.0, 380.0);
-                    self.drops.burst(&mut self.fx, at, r * 0.9, shards, speed, (0.1, 0.24), color, self.time, 0.7);
-                    freeze = freeze.max(c.exclude_freeze);
-                    let named = |f: &(Flash, f32)| matches!(f.0, Flash::Left { value: v } if v == value);
-                    if c.exclude_label && !self.flashes.iter().any(named) {
-                        self.flashes.push((Flash::Left { value }, self.time));
-                    }
-                    Flash::Exclude { at, group, value }
-                }
-                Event::Nova { group, value, at, bonus } => {
-                    self.drops.burst(
-                        &mut self.fx,
-                        at,
-                        r,
-                        22,
-                        (260.0, 560.0),
-                        (0.12, 0.26),
-                        look::gold(),
-                        self.time,
-                        0.8,
-                    );
-                    self.drops.glints(&mut self.fx, at, r, c.nova_sparks.max(0) as usize, self.time);
-                    freeze = freeze.max(c.nova_freeze);
-                    // The new seed grows in, outward from the last blob.
-                    for b in self.game.field.blobs.iter().filter(|b| !self.prev.contains_key(&b.id)) {
-                        let delay = 0.15 + b.pos.distance(at) / 900.0;
-                        self.born.insert(b.id, (Birth::Spawn { delay }, self.time));
-                    }
-                    Flash::Nova { at, group, value, bonus }
-                }
-                Event::Ended { .. } => {
-                    self.ended = Some(self.time);
-                    self.save();
-                    continue;
-                }
-                _ => continue,
-            };
-            self.flashes.push((flash, self.time));
-        }
-        if freeze > 0.0 && self.ended.is_none() {
-            self.freeze = Freeze { at: self.time, length: freeze, elapsed: 0.0 };
-        }
-        let now = self.time;
-        self.flashes.retain(|(f, t)| now - t < f.life());
-        self.drops.step(dt, now);
-        self.born.retain(|_, (b, t)| !b.done(now - *t));
-        if now - self.saved >= SAVE_EVERY && self.ended.is_none() {
+        let ended = self.stage.ended.is_some();
+        if (ended && !over) || (!ended && self.stage.time - self.saved >= SAVE_EVERY) {
             self.save();
         }
     }
 
     fn frame(&mut self, f: &Frame, s: &mut Shapes) {
+        self.pick_view();
         look::set_ramps(&self.tuner.current);
         let c = self.tuner.current.clone();
-        let a = f.alpha;
         let screen = f.screen();
-        let centre = self.prev_centre.lerp(self.game.field.centre, a);
-        let pool = self.game.pool();
+        s.clear = rgb(BG);
+        if let Some(zoo) = &mut self.zoo {
+            zoo.frame(f, &c, s);
+            self.menu.draw(s, screen);
+            return;
+        }
+        let pool = self.stage.game.pool();
         let pitch = c.pool_size * POOL_PITCH;
         let shown = if c.pool_opacity > 0.0 { pool.len() } else { 0 };
         let rows = look::pool_rows(shown, screen.size.x / screen.em - 2.0 * POOL_MARGIN + pitch - c.pool_size, pitch);
@@ -470,171 +255,15 @@ impl App for BlobApp {
         // The first frame has nothing to ease from.
         let ease = if self.band > 0.0 { 1.0 - (-6.0 * f.dt).exp() } else { 1.0 };
         self.band += (band - self.band) * ease;
-        self.view = self.fit(&screen, centre);
-        s.clear = rgb(BG);
-        s.view = self.view;
-        let frozen = self.freeze.on();
-        // Only what's drawn shakes; aiming still reads the steady view.
-        for (flash, t) in &self.flashes {
-            let amount = match flash {
-                Flash::Nova { .. } => c.nova_shake,
-                // One shake, however many blobs leave.
-                Flash::Exclude { .. } => c.exclude_shake,
-                _ => 0.0,
-            };
-            let by = look::shake(screen.em(amount), self.time - t);
-            if by.length() > (s.view.offset - self.view.offset).length() {
-                s.view.offset = self.view.offset + by;
-            }
-        }
-        let r = c.radius;
-
-        // Ring, rim and the aim line.
-        s.circle(centre, c.ring, rgba(BG, 0.0)).outline(1.5, rgb(LINE));
-        // The rim warms and thickens as a blob outside it runs down the grace.
-        let danger = self.game.danger();
-        let pulse = 0.5 + 0.5 * (self.time * (4.0 + 8.0 * danger)).sin();
-        let warn = if danger > 0.0 { 0.35 + 0.65 * danger * (0.6 + 0.4 * pulse) } else { 0.25 };
-        s.circle(centre, c.rim, rgba(BG, 0.0)).outline(1.0 + 3.0 * danger, rgba(RED, warn));
-        let dir = Vec2::from_angle(self.aim);
-        let launcher = centre + dir * c.ring;
-        for i in 1..9 {
-            let k = i as f32 / 9.0;
-            s.circle(launcher - dir * (c.ring - c.rim * 0.2) * k, 2.0, rgba(TEXT, 0.18 * (1.0 - k)));
-        }
-
-        let at = |id: u32, pos: Vec2| self.prev.get(&id).map_or(pos, |p| p.lerp(pos, a));
-        let now = self.time;
-        let drawn = r * c.drawn;
-        // Glimmer marks the peak once it's out of the launcher's reach, so it
-        // means something: at the start the peak is still in the pool.
-        let peak = self.game.peak();
-        let peak = pool.last().is_some_and(|&top| peak > top).then_some(peak);
-
-        // Under the blobs: splash rings and the nova's shockwave.
-        for (flash, t) in &self.flashes {
-            let k = (now - t) / flash.life();
-            let ease = 1.0 - (1.0 - k).powi(3);
-            if frozen && *t == self.freeze.at {
-                continue;
-            }
-            match *flash {
-                Flash::Ring { at, color, size } => {
-                    let fade = 1.0 - k;
-                    let mut glow = color;
-                    glow[3] = 0.35 * fade * fade;
-                    s.circle(at, size * (1.0 + 0.9 * ease), rgba(BG, 0.0))
-                        .outline(drawn * 0.22 * fade + 0.5, glow)
-                        .soft(drawn * 0.18);
-                }
-                Flash::Nova { at, .. } => {
-                    let fade = 1.0 - k;
-                    let gold = look::gold();
-                    s.circle(at, drawn * (1.0 + 11.0 * ease), rgba(BG, 0.0))
-                        .outline(drawn * 0.3 * fade + 0.5, [gold[0], gold[1], gold[2], c.nova_wave * fade])
-                        .soft(drawn * 0.25);
-                    let k2 = ((now - t - 0.12) / 1.2).clamp(0.0, 1.0);
-                    let ease2 = 1.0 - (1.0 - k2).powi(3);
-                    s.circle(at, drawn * (1.0 + 7.0 * ease2), rgba(BG, 0.0))
-                        .outline(1.5, rgba(TEXT, c.nova_wave * 0.7 * (1.0 - k2)));
-                    // A flash where the last blob was.
-                    let f = ((now - t) / 0.3).min(1.0);
-                    let shine = look::shine();
-                    s.circle(at, drawn * (1.0 + 1.6 * f), [shine[0], shine[1], shine[2], c.nova_flash * (1.0 - f)])
-                        .soft(drawn);
-                }
-                Flash::Exclude { at, group, value } => look::leaving(s, &c, at, drawn, group, value, k),
-                Flash::Pop { .. } | Flash::Left { .. } => {}
-            }
-        }
-
-        let field = &self.game.field;
-        let blobs: Vec<Drawn> = field
-            .blobs
-            .iter()
-            .filter_map(|b| {
-                let scale = self.born.get(&b.id).map_or(1.0, |&(birth, t)| birth.scale(now - t, c.wobble));
-                (scale > 0.01).then(|| Drawn {
-                    id: b.id,
-                    group: b.group,
-                    value: b.value,
-                    pos: at(b.id, b.pos),
-                    r: drawn * scale,
-                    merging: b.merging,
-                })
-            })
-            .collect();
-        let bonds: &[(u32, u32)] = if c.show_bonds { &field.bonds } else { &[] };
-        look::draw_field(s, &c, &blobs, bonds, peak, now);
-        self.drops.draw(s, now, frozen);
-        self.flair(s, &c, screen, drawn);
-
-        // The overflow warning: which blobs, how long, and how close overall.
-        let mut urgent = None::<(f32, f32)>;
-        if self.ended.is_none() {
-            for &(id, t) in &self.game.outside {
-                let Some(k) = look::warning(&c, t) else { continue };
-                if let Some(b) = blobs.iter().find(|b| b.id == id) {
-                    look::warning_ring(s, &c, b.pos, b.r, t);
-                }
-                if urgent.is_none_or(|(most, _)| k > most) {
-                    urgent = Some((k, c.grace - t));
-                }
-            }
-        }
-        if let Some((_, left)) = urgent {
-            look::countdown(s, &c, centre, left);
-        }
-
-        if self.ended.is_none() {
-            let (g, v) = self.game.queue[0];
-            look::draw_one(s, &c, launcher, drawn, g, v, Some(v) == peak, now);
-        }
-
-        // Points rise from where they were scored.
-        for (flash, t) in &self.flashes {
-            let k = (now - t) / flash.life();
-            // A nova names itself where its merge would; frozen, they'd sit on
-            // top of each other.
-            let nova = |f: &(Flash, f32)| matches!(f.0, Flash::Nova { .. }) && f.1 == *t;
-            if frozen && matches!(flash, Flash::Pop { .. }) && self.flashes.iter().any(nova) {
-                continue;
-            }
-            let (at, text, size) = match *flash {
-                Flash::Pop { at, ref points, combo } if combo > 1 => {
-                    (at, format!("+{} ×{combo}", abbreviate(points)), r * 0.8)
-                }
-                Flash::Pop { at, ref points, .. } => (at, format!("+{}", abbreviate(points)), r * 0.8),
-                Flash::Nova { at, bonus, .. } => (at, format!("NOVA +{}", abbreviate(bonus)), r * 1.3),
-                _ => continue,
-            };
-            let ease = 1.0 - (1.0 - k).powi(3);
-            s.text(at - Vec2::new(0.0, r * (1.2 + 1.5 * ease)), size, &text, rgba(TEXT, 1.0 - k * k));
-        }
-
-        // Which values left the pool, along the top of the rim.
-        let left_now = self.flashes.iter().filter_map(|(f, t)| match f {
-            Flash::Left { value } => Some((*value, self.since(*t), (now - t) / f.life())),
-            _ => None,
-        });
-        for (row, (value, t, k)) in left_now.enumerate() {
-            let size = r * 1.1;
-            let up = Vec2::new(0.0, c.rim - size * (1.4 * row as f32) + r * 0.6 * (1.0 - (-14.0 * t).exp()));
-            let text = format!("{} OUT", abbreviate(value));
-            let alpha = 1.0 - k * k;
-            s.text(centre - up, size, &text, rgba(TEXT, alpha)).outline(size * 0.08, rgba(BG, alpha));
-        }
+        self.view = self.fit(&screen, self.stage.centre(f.alpha));
+        self.stage.draw(s, &c, self.view, screen, View::PIXELS, f.alpha);
 
         // The band: a plain readout on the left, the next blob on the right.
         s.view = View::PIXELS;
-        if let Some((k, _)) = urgent.filter(|_| c.warn_edge > 0.0) {
-            let alpha = c.warn_edge * (0.3 + 0.7 * k) * (0.7 + 0.3 * pulse);
-            look::edge_glow(s, screen.size, screen.em(c.warn_edge_width), alpha);
-        }
         let left = |s: &Shapes, size: f32, text: &str, y: f32| {
             screen.at(Anchor::TOP_LEFT, Vec2::new(screen.em(1.0) + s.text_width(size, text) * 0.5, screen.em(y)))
         };
-        let g = &self.game;
+        let g = &self.stage.game;
         let score = abbreviate_past(&g.score, SCORE_DIGITS);
         let line = if g.combo > 1 { format!("{score}  ×{}", g.combo) } else { score };
         let size = screen.em(1.4);
@@ -648,26 +277,17 @@ impl App for BlobApp {
         }
         if let Some(&(g, v)) = g.queue.get(1) {
             let next = screen.at(Anchor::TOP_RIGHT, Vec2::new(-screen.em(2.0), screen.em(1.75)));
-            look::draw_one(s, &c, next, screen.em(1.0), g, v, Some(v) == peak, now);
+            look::draw_one(s, &c, next, screen.em(1.0), g, v, Some(v) == self.stage.shown_peak(), self.stage.time);
             let size = screen.em(0.8);
             s.text(next - Vec2::new(screen.em(1.6) + s.text_width(size, "NEXT") * 0.5, 0.0), size, "NEXT", rgb(DIM));
         }
 
-        if let Some(t) = self.ended {
-            let k = ((self.time - t) / 0.4).min(1.0);
-            s.rounded_rect(screen.size * 0.5, screen.size, 0.0, rgba(BG, 0.7 * k));
+        self.stage.draw_ended(s, screen, View::PIXELS, &self.best);
+        if let Some(t) = self.stage.ended
+            && self.stage.time - t > 1.0
+        {
             let mid = screen.size * 0.5;
-            s.text(mid - Vec2::new(0.0, screen.em(2.2)), screen.em(1.0), "OVERFLOW", rgba(RED, k));
-            s.text(mid, screen.em(2.6), &abbreviate_past(&self.game.score, SCORE_DIGITS), rgba(TEXT, k));
-            let best = if self.game.score > BigUint::ZERO && self.game.score == self.best {
-                "NEW BEST".to_string()
-            } else {
-                format!("BEST {}", abbreviate_past(&self.best, SCORE_DIGITS))
-            };
-            s.text(mid + Vec2::new(0.0, screen.em(2.1)), screen.em(1.0), &best, rgba(GOLD, k));
-            if self.time - t > 1.0 {
-                s.text(mid + Vec2::new(0.0, screen.em(4.0)), screen.em(0.8), "TAP TO PLAY AGAIN", rgb(DIM));
-            }
+            s.text(mid + Vec2::new(0.0, screen.em(4.0)), screen.em(0.8), "TAP TO PLAY AGAIN", rgb(DIM));
         }
         self.menu.draw(s, screen);
         s.view = self.view;
@@ -689,6 +309,7 @@ impl App for BlobApp {
         use engine::egui::Button;
         let half = [(ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 0.0];
         if ui.add(Button::new("New game").min_size(half.into())).clicked() {
+            self.tuner.view = PLAY;
             self.reset();
         }
         if ui.add_enabled(self.best > BigUint::ZERO, Button::new("Reset best").min_size(half.into())).clicked() {
@@ -714,7 +335,7 @@ fn nova_scene() -> BlobApp {
     let mut app = BlobApp::new(Tuner::unsaved(), 7);
     app.tuner.current = Config::in_dev();
     for _ in 0..2 {
-        app.launch();
+        app.stage.launch(&app.tuner.current);
         for _ in 0..60 {
             app.update(1.0 / 120.0);
         }
@@ -727,7 +348,7 @@ fn nova_scene() -> BlobApp {
 fn exclusion_scene() -> BlobApp {
     let mut app = BlobApp::new(Tuner::unsaved(), 7);
     app.tuner.current = Config::in_dev();
-    let f = &mut app.game.field;
+    let f = &mut app.stage.game.field;
     *f = blob::Field::new();
     for (g, v, x, y) in [
         (0, 4096, -22.0, 0.0),
@@ -742,14 +363,14 @@ fn exclusion_scene() -> BlobApp {
     ] {
         f.add(g, v, Vec2::new(x, y));
     }
-    app.born.clear();
+    app.stage.born.clear();
     app
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 fn until_freeze(app: &mut BlobApp) {
     for _ in 0..1200 {
-        if app.freeze.on() {
+        if app.stage.freeze.on() {
             return;
         }
         app.update(1.0 / 120.0);
@@ -776,7 +397,7 @@ fn main() {
             let c = &mut app.tuner.current;
             (c.mode, c.ring, c.rim) = (0, 120.0, 90.0);
             app.reset();
-            let f = &mut app.game.field;
+            let f = &mut app.stage.game.field;
             *f = blob::Field::new();
             for (g, v, x, y) in [
                 (0, 8, -30.0, -20.0),
@@ -790,7 +411,7 @@ fn main() {
             ] {
                 f.add(g, v, Vec2::new(x, y));
             }
-            app.born.clear();
+            app.stage.born.clear();
             let times = [0.02, 0.15, 0.32, 0.6, 1.1];
             engine::headless::snapshot_strip(&mut app, 520, 600, &times, path.as_ref());
             println!("wrote {path}");
@@ -806,8 +427,8 @@ fn main() {
             for exp in [3, 9, 12, 23, 40] {
                 let mut app = BlobApp::new(Tuner::unsaved(), 7);
                 app.best = 123_456u32.into();
-                app.game.field.add(0, Value::pow2(exp), Vec2::new(30.0, 40.0));
-                app.game.record = app.game.record.max(exp);
+                app.stage.game.field.add(0, Value::pow2(exp), Vec2::new(30.0, 40.0));
+                app.stage.game.record = app.stage.game.record.max(exp);
                 let name = format!("{}-{exp}.png", path.file_stem().unwrap_or_default().to_string_lossy());
                 engine::headless::snapshot_strip(&mut app, w, h, &[0.5], &path.with_file_name(&name));
                 println!("wrote {name}");
@@ -822,13 +443,13 @@ fn main() {
             let c = &mut app.tuner.current;
             (c.mode, c.ring, c.rim, c.well, c.centre_follow, c.exclude) = (0, 90.0, 86.0, 0.0, 0.0, false);
             app.reset();
-            let f = &mut app.game.field;
+            let f = &mut app.stage.game.field;
             *f = blob::Field::new();
             for (k, v) in DIGIT_VALUES.into_iter().enumerate() {
                 let (col, row) = ((k % 3) as f32 - 1.0, (k / 3) as f32 - 1.0);
                 f.add(k as u8 % 6, Value::pow2(v), Vec2::new(col * 54.0, row * 54.0 - 16.0));
             }
-            app.born.clear();
+            app.stage.born.clear();
             engine::headless::snapshot_strip(&mut app, 900, 900, &[0.02], path.as_ref());
             println!("wrote {path}");
             return;
@@ -839,12 +460,27 @@ fn main() {
             let path = args.get(i + 1).map_or("flair.png", String::as_str).trim_end_matches(".png").to_string();
             for (name, mut app) in [("nova", nova_scene()), ("exclusion", exclusion_scene())] {
                 until_freeze(&mut app);
-                let hold = app.freeze.length;
+                let hold = app.stage.freeze.length;
                 let times = [0.03, hold * 0.5, hold * 0.95, hold + 0.06, hold + 0.2, hold + 0.5];
                 let path = format!("{path}-{name}.png");
                 engine::headless::snapshot_strip(&mut app, 375, 640, &times, path.as_ref());
                 println!("wrote {path}");
             }
+            return;
+        }
+        if let Some(i) = args.iter().position(|a| a == "--snapshot-zoo") {
+            // The zoo at each `--at` time, side by side; a tall `--size` shows
+            // more of the page.
+            let path = args.get(i + 1).map_or("zoo.png", String::as_str).to_string();
+            let after = |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1));
+            let size = after("--size").and_then(|s| s.split_once('x'));
+            let (w, h) = size.and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?))).unwrap_or((390, 844));
+            let times = after("--at").map_or("1.5", String::as_str);
+            let times: Vec<f32> = times.split(',').filter_map(|t| t.parse().ok()).collect();
+            let mut app = BlobApp::new(Tuner::unsaved(), 7);
+            app.tuner.view = ZOO;
+            engine::headless::snapshot_strip(&mut app, w, h, &times, path.as_ref());
+            println!("wrote {path}");
             return;
         }
         if let Some(i) = args.iter().position(|a| a == "--snapshot-menu") {
@@ -862,7 +498,7 @@ fn main() {
             let c = &mut app.tuner.current;
             (c.well, c.centre_follow) = (0.0, 0.0);
             app.reset();
-            let f = &mut app.game.field;
+            let f = &mut app.stage.game.field;
             *f = blob::Field::new();
             for (g, v, x, y) in [
                 (0, 8, -40.0, -30.0),
@@ -874,8 +510,8 @@ fn main() {
             ] {
                 f.add(g, v, Vec2::new(x, y));
             }
-            app.born.clear();
-            app.prev_centre = app.game.field.centre;
+            app.stage.born.clear();
+            app.stage.still();
             let times = [0.5, 1.2, 3.0, 4.0, 5.2, 6.2];
             engine::headless::snapshot_strip(&mut app, 375, 640, &times, path.as_ref());
             println!("wrote {path}");
@@ -888,12 +524,12 @@ fn main() {
                 for _ in 0..(30 + 20 * k) {
                     app.update(1.0 / 120.0);
                 }
-                app.aim = aim;
-                app.launch();
+                app.stage.aim = aim;
+                app.stage.launch(&app.tuner.current);
             }
             // The last launch, from the left, in flight.
-            app.aim = std::f32::consts::PI;
-            app.launch();
+            app.stage.aim = std::f32::consts::PI;
+            app.stage.launch(&app.tuner.current);
             let times = [0.0, 0.08, 0.16, 0.3, 0.6, 1.5];
             engine::headless::snapshot_strip(&mut app, 300, 510, &times, path.as_ref());
             println!("wrote {path}");
@@ -914,13 +550,13 @@ mod tests {
 
     /// Launches at the centre until the score rises past where it was.
     fn play_until_scoring(app: &mut BlobApp) {
-        let score = app.game.score.clone();
+        let score = app.stage.game.score.clone();
         for step in 0..6000 {
             if step % 120 == 0 {
-                app.launch();
+                app.stage.launch(&app.tuner.current);
             }
             app.update(1.0 / 120.0);
-            if app.game.score > score {
+            if app.stage.game.score > score {
                 return;
             }
         }
@@ -931,10 +567,10 @@ mod tests {
     fn best_follows_the_score_and_outlives_the_game() {
         let mut app = BlobApp::new(Tuner::unsaved(), 7);
         play_until_scoring(&mut app);
-        let best = app.game.score.clone();
+        let best = app.stage.game.score.clone();
         assert_eq!(app.best, best);
         app.reset();
-        assert_eq!((&app.game.score, &app.best), (&BigUint::ZERO, &best));
+        assert_eq!((&app.stage.game.score, &app.best), (&BigUint::ZERO, &best));
     }
 
     #[test]
@@ -942,17 +578,17 @@ mod tests {
         let mut app = BlobApp::new(Tuner::unsaved(), 7);
         play_until_scoring(&mut app);
         app.reset_best();
-        app.game.field = blob::Field::new();
+        app.stage.game.field = blob::Field::new();
         app.update(1.0 / 120.0);
         assert_eq!(app.best, BigUint::ZERO);
         play_until_scoring(&mut app);
-        assert_eq!(app.best, app.game.score);
+        assert_eq!(app.best, app.stage.game.score);
     }
 
     const DT: f32 = 1.0 / 120.0;
 
     fn positions(app: &BlobApp) -> Vec<Vec2> {
-        app.game.field.blobs.iter().map(|b| b.pos).collect()
+        app.stage.game.field.blobs.iter().map(|b| b.pos).collect()
     }
 
     #[test]
@@ -970,45 +606,45 @@ mod tests {
     fn freeze_a_nova_holds_the_game_for_its_length() {
         let mut app = nova_scene();
         until_freeze(&mut app);
-        let (time, field) = (app.time, positions(&app));
-        let steps = (app.freeze.length / DT) as usize - 1;
+        let (time, field) = (app.stage.time, positions(&app));
+        let steps = (app.stage.freeze.length / DT) as usize - 1;
         for _ in 0..steps {
             app.update(DT);
         }
-        assert_eq!((app.time, positions(&app)), (time, field.clone()));
+        assert_eq!((app.stage.time, positions(&app)), (time, field.clone()));
         for _ in 0..10 {
             app.update(DT);
         }
-        assert!(app.time > time && positions(&app) != field, "it moves on");
+        assert!(app.stage.time > time && positions(&app) != field, "it moves on");
     }
 
     #[test]
     fn freeze_an_exclusion_holds_the_game_once_for_all_that_leave() {
         let mut app = exclusion_scene();
         until_freeze(&mut app);
-        let gone = app.flashes.iter().filter(|(f, _)| matches!(f, Flash::Exclude { .. })).count();
-        let named = app.flashes.iter().filter(|(f, _)| matches!(f, Flash::Left { .. })).count();
+        let gone = app.stage.flashes.iter().filter(|(f, _)| matches!(f, stage::Flash::Exclude { .. })).count();
+        let named = app.stage.flashes.iter().filter(|(f, _)| matches!(f, stage::Flash::Left { .. })).count();
         assert_eq!((gone, named), (3, 1));
-        assert_eq!(app.freeze.length, app.tuner.current.exclude_freeze);
+        assert_eq!(app.stage.freeze.length, app.tuner.current.exclude_freeze);
     }
 
     #[test]
     fn freeze_keeps_launches_made_during_it() {
         let mut app = nova_scene();
         until_freeze(&mut app);
-        let before = app.game.queue.clone();
+        let before = app.stage.game.queue.clone();
         for k in 0..3 {
-            app.aim = k as f32;
-            app.launch();
+            app.stage.aim = k as f32;
+            app.stage.launch(&app.tuner.current);
         }
-        assert_eq!(app.game.queue, before, "nothing leaves while frozen");
+        assert_eq!(app.stage.game.queue, before, "nothing leaves while frozen");
         let launched = |app: &mut BlobApp| {
-            let ids: Vec<u32> = app.game.field.blobs.iter().map(|b| b.id).collect();
+            let ids: Vec<u32> = app.stage.game.field.blobs.iter().map(|b| b.id).collect();
             app.update(DT);
-            app.game.field.blobs.iter().filter(|b| !ids.contains(&b.id)).count()
+            app.stage.game.field.blobs.iter().filter(|b| !ids.contains(&b.id)).count()
         };
         let total: usize = (0..90).map(|_| launched(&mut app)).sum();
-        assert!(app.held.is_empty());
+        assert!(app.stage.held.is_empty());
         assert!(total >= 3, "all three left, got {total}");
     }
 
@@ -1019,10 +655,10 @@ mod tests {
         app.reset();
         for k in 0..600 {
             if k % 60 == 0 {
-                app.launch();
+                app.stage.launch(&app.tuner.current);
             }
             app.update(DT);
-            assert!(!app.freeze.on());
+            assert!(!app.stage.freeze.on());
         }
     }
 }
