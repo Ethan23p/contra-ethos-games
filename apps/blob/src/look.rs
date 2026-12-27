@@ -278,7 +278,7 @@ pub fn draw_one(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value:
 /// The number fits the blob less the padding. Glyph outlines sit outside the
 /// stroke.
 #[allow(clippy::too_many_arguments)]
-fn number(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value: Value, gold: bool, fade: f32) {
+pub fn number(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value: Value, gold: bool, fade: f32) {
     let text = number::abbreviate(value);
     let size = s.text_size_in_circle(&text, r * (1.0 - c.digit_padding)).min(r * c.digit_max).max(0.0);
     let ink = palette::legible_on(blob_color(group, value), &DIGITS);
@@ -377,6 +377,69 @@ pub fn star(s: &mut Shapes, at: Vec2, size: f32, angle: f32, color: [f32; 4]) {
     s.circle(at, size * 0.35, color).soft(size * 0.5);
 }
 
+/// An excluded blob `k` of the way through leaving: it deflates as it greys out.
+pub fn leaving(s: &mut Shapes, c: &Config, at: Vec2, r: f32, group: u8, value: Value, k: f32) {
+    let color = grey(blob_color(group, value), k);
+    let mut st = style(c, group, value, false, r);
+    st.fill = [color[0], color[1], color[2], 1.0 - k * k];
+    s.goo(&[(at, r * (1.0 - k * k).max(0.0))], &[], &st);
+}
+
+/// The last blob of a nova during its freeze, `k` of the way to bursting: it
+/// swells and brightens.
+pub fn charging(s: &mut Shapes, c: &Config, at: Vec2, r: f32, group: u8, value: Value, k: f32) {
+    let r = r * (1.0 + 0.25 * k * k);
+    let glow = gold();
+    s.circle(at, r * (1.1 + 0.5 * k), [glow[0], glow[1], glow[2], 0.25 + 0.5 * k]).soft(r * 0.8);
+    let mut st = style(c, group, value, false, r);
+    st.fill = mix(st.fill, shine(), 0.75 * k * k);
+    s.goo(&[(at, r)], &[], &st);
+    number(s, c, at, r, group, value, false, 1.0 - k * k);
+}
+
+/// A nova's rays: slivers of light turning around `at`, out to `reach`.
+pub fn rays(s: &mut Shapes, at: Vec2, reach: f32, turn: f32, alpha: f32) {
+    const COUNT: usize = 14;
+    if alpha <= 0.0 || reach <= 0.0 {
+        return;
+    }
+    for k in 0..COUNT {
+        let angle = turn + TAU * k as f32 / COUNT as f32;
+        // Long and short by turns, so it reads as a burst and not a wheel.
+        let long = reach * if k % 2 == 0 { 1.0 } else { 0.62 };
+        let color = if k % 2 == 0 { gold() } else { shine() };
+        // Layered lengths fade each ray toward its tip.
+        for (part, width) in [(1.0, 0.035), (0.7, 0.05), (0.42, 0.06)] {
+            let (len, wide) = (long * part, reach * width);
+            let color = [color[0], color[1], color[2], alpha * 0.45];
+            s.rect(at + Vec2::from_angle(angle) * len * 0.5, Vec2::new(len, wide), color)
+                .corner(wide * 0.5)
+                .soft(wide * 0.8)
+                .rotate(angle);
+        }
+    }
+}
+
+/// The stroke crossing out an excluded blob, `k` of the way across it.
+pub fn strike(s: &mut Shapes, at: Vec2, r: f32, k: f32, alpha: f32) {
+    if k <= 0.0 || alpha <= 0.0 {
+        return;
+    }
+    let dir = Vec2::from_angle(-PI * 0.25);
+    let (from, len) = (at - dir * r * 1.3, r * 2.6 * k.min(1.0));
+    let mid = from + dir * len * 0.5;
+    s.rect(mid, Vec2::new(len + r * 0.1, r * 0.34), rgba(BG, alpha)).corner(r * 0.17).rotate(-PI * 0.25);
+    s.rect(mid, Vec2::new(len, r * 0.18), rgba(TEXT, alpha)).corner(r * 0.09).rotate(-PI * 0.25);
+}
+
+/// How far a shake `amount` strong moves things, `t` s after it starts.
+pub fn shake(amount: f32, t: f32) -> Vec2 {
+    if amount <= 0.0 || t <= 0.0 {
+        return Vec2::ZERO;
+    }
+    amount * (-7.0 * t).exp() * Vec2::new((71.0 * t).sin(), (89.0 * t).sin())
+}
+
 /// How a blob came to be, for its entrance.
 #[derive(Clone, Copy)]
 pub enum Birth {
@@ -416,6 +479,8 @@ pub struct Drop {
     color: [f32; 4],
     born: f32,
     life: f32,
+    /// Drawn as a glint rather than a droplet.
+    glint: bool,
 }
 
 pub struct Drops(pub Vec<Drop>);
@@ -448,7 +513,20 @@ impl Drops {
                 color,
                 born: now,
                 life: life * (0.75 + 0.5 * rng.unit() as f32),
+                glint: false,
             });
+        }
+    }
+
+    /// `count` glints flung out from `at`, some gold and some bright.
+    pub fn glints(&mut self, rng: &mut Rng, at: Vec2, r: f32, count: usize, now: f32) {
+        let first = self.0.len();
+        self.burst(rng, at, r, count, (180.0, 1100.0), (0.2, 0.5), gold(), now, 1.1);
+        for (k, d) in self.0[first..].iter_mut().enumerate() {
+            d.glint = true;
+            if k % 2 == 0 {
+                d.color = shine();
+            }
         }
     }
 
@@ -460,11 +538,19 @@ impl Drops {
         self.0.retain(|d| now - d.born < d.life);
     }
 
-    pub fn draw(&self, s: &mut Shapes, now: f32) {
-        for d in &self.0 {
+    /// While the game is `frozen`, what the freeze's own events threw stays
+    /// hidden; it flies when the game moves again.
+    pub fn draw(&self, s: &mut Shapes, now: f32, frozen: bool) {
+        for d in self.0.iter().filter(|d| !frozen || d.born < now) {
             let k = ((now - d.born) / d.life).clamp(0.0, 1.0);
             let mut color = d.color;
             color[3] *= (1.0 - k).min(0.3) / 0.3;
+            if d.glint {
+                // Twinkles as it goes.
+                let twinkle = 0.65 + 0.35 * (now * 30.0 + d.r * 40.0).sin();
+                star(s, d.pos, d.r * (1.0 - k) * twinkle * 1.6, 2.5 * k, color);
+                continue;
+            }
             let goo = Goo { fill: color, ..Goo::default() };
             s.goo(&[(d.pos, d.r * (1.0 - k).powf(0.6))], &[], &goo);
         }
