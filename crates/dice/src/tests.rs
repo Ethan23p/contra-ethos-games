@@ -374,7 +374,8 @@ fn spawn_distribution_shapes_are_uniform_up_to_rotation() {
 fn spawn_distribution_each_value_is_ratio_times_the_one_below() {
     // Falling, level and rising; independent rolls, with the variety rules off.
     for value_ratio in [0.5, 0.9, 1.0, 1.2] {
-        let rules = Rules { value_ratio, headroom: 0, no_repeat: false, one_pair: false, ..Rules::default() };
+        let rules =
+            Rules { value_ratio, board_match: 0.0, headroom: 0, no_repeat: false, one_pair: false, ..Rules::default() };
         let weights = value_odds(&rules, &topped(8));
         assert_eq!(weights.len(), 8);
         assert!(weights.windows(2).all(|w| (w[1] / w[0] - value_ratio).abs() < 1e-12));
@@ -412,7 +413,7 @@ fn spawn_distribution_no_repeat() {
 
 #[test]
 fn spawn_distribution_one_pair_overrides_no_repeat() {
-    let rules = Rules { no_repeat: true, one_pair: true, ..Rules::default() };
+    let rules = Rules { cluster_size: 3.0, no_repeat: true, one_pair: true, ..Rules::default() };
     let mut single_cell = [0; 3];
     for c in spawns(&rules, 6_000).into_iter().filter(|c| c.len() == 3) {
         let v: Vec<u32> = c.cells.iter().map(|c| c.1).collect();
@@ -421,7 +422,7 @@ fn spawn_distribution_one_pair_overrides_no_repeat() {
         let odd = (0..3).find(|&i| v[i] != v[(i + 1) % 3] && v[i] != v[(i + 2) % 3]).unwrap();
         single_cell[odd] += 1;
     }
-    assert!(single_cell.iter().all(|&n| n > 300), "{single_cell:?}");
+    assert!(single_cell.iter().all(|&n| n > 1_800), "{single_cell:?}");
 }
 
 #[test]
