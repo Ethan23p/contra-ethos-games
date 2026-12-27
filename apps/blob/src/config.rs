@@ -9,6 +9,11 @@
 use blob::{Physics, Rules};
 use engine::{Schema, Tunable};
 
+/// The panel's views (`Schema::views`), and where each is in the list.
+const VIEWS: &[&str] = &["Play", "Implementation zoo"];
+pub const PLAY: usize = 0;
+pub const ZOO: usize = 1;
+
 #[derive(Clone, PartialEq)]
 pub struct Config {
     /// 0: bonded (m = 3), 1: unbonded (m = 2).
@@ -125,6 +130,11 @@ pub struct Config {
     pub exclude_shards: i32,
     pub exclude_shake: f32,
     pub exclude_label: bool,
+    /// The implementation zoo: how long each card plays before it restarts, how
+    /// fast, and how narrow a card may get before a row holds one fewer.
+    pub zoo_loop: f32,
+    pub zoo_speed: f32,
+    pub zoo_card: f32,
 }
 
 /// Pairs rest at 2^(1/6) σ.
@@ -253,6 +263,9 @@ impl Config {
             exclude_shards: 0,
             exclude_shake: 0.0,
             exclude_label: false,
+            zoo_loop: 8.0,
+            zoo_speed: 1.0,
+            zoo_card: 10.0,
             ceiling: r.ceiling as i32,
             exclude: r.exclude,
             grace_at: r.grace_at as i32,
@@ -373,6 +386,7 @@ impl Tunable for Config {
     const KEY: &'static str = "blob";
 
     fn schema(s: &mut Schema<Self>) {
+        s.views(VIEWS);
         s.group("Rules")
             .choice("mode", "Merge size m", &["Bonded (3)", "Unbonded (2)"], |c| &mut c.mode)
             .int("ceiling", "Pool ceiling at least", "", 1..=1024, |c| &mut c.ceiling)
@@ -479,6 +493,10 @@ impl Tunable for Config {
             .int("exclude_shards", "Shards per blob", "", 0..=60, |c| &mut c.exclude_shards)
             .float("exclude_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.exclude_shake)
             .toggle("exclude_label", "Name the value that left", |c| &mut c.exclude_label);
+        s.group("Implementation zoo")
+            .float("zoo_loop", "Restart every", "s", 0.5..=60.0, 0.5, |c| &mut c.zoo_loop)
+            .float("zoo_speed", "Speed", "×", 0.02..=8.0, 0.01, |c| &mut c.zoo_speed)
+            .float("zoo_card", "Card width at least", "em", 5.0..=60.0, 0.5, |c| &mut c.zoo_card);
     }
 
     fn presets() -> Vec<(&'static str, Self)> {

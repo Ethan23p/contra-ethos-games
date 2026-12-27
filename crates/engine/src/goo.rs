@@ -265,4 +265,17 @@ mod tests {
         assert_eq!(layers, vec![Layer::Shapes, Layer::Goo, Layer::Shapes]);
         assert_eq!(s.batches[1].1, 0..2);
     }
+
+    #[test]
+    fn a_new_clip_starts_a_new_batch() {
+        let mut s = Shapes::default();
+        let clip = Some((Vec2::ZERO, Vec2::splat(9.0)));
+        s.circle(Vec2::ZERO, 5.0, [1.0; 4]);
+        s.clip = clip;
+        s.circle(Vec2::ZERO, 5.0, [1.0; 4]);
+        s.circle(Vec2::ZERO, 5.0, [1.0; 4]);
+        assert_eq!(s.batches, vec![(Layer::Shapes, 0..1, None), (Layer::Shapes, 1..3, clip)]);
+        s.clear_shapes();
+        assert_eq!(s.clip, None, "a frame starts unclipped");
+    }
 }

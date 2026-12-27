@@ -94,6 +94,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [x] The pool as blobs (2026-12-27): one grey blob per value in the pool, in centred rows under the score, replacing the "POOL low – high" text (`look::draw_pool`; config group "Pool display" sets their size and opacity).
 - [x] Nova cooldowns (2026-12-09): each nova seed sits out merging for its own random time, up to `Rules::nova_cooldown` (3 s, then 1 s from 2026-12-13), so big seeds merge in steps (`Blob::cooldown`; config "Nova seeds wait up to"). Nova seeds per group now go to 100.
 - [x] Nova and exclusion flair (2026-12-27), off as shipped and on in the "In-dev" profile (`Config::in_dev`): a freeze frame for each, the field dimming, rays, glints and a shake for a nova; a flash, a cross-out stroke, shards, a shake and "2 OUT" for an exclusion. Launches made during a freeze are held and leave when it ends.
+- [x] Implementation zoo (Ethan, 2026-12-27): a second view of Blob, picked on the config panel's View card, with a small playfield per effect that restarts every 8 s (config group "Implementation zoo": loop, speed, card width). Cards run the game's own `Stage` on the panel's current values with only their effect on; an effect the values leave off runs as in In-dev and is marked OFF IN PLAY (`apps/blob/src/zoo/`).
 
 ### 4. Publish
 - [x] Release builds: a 1.25 MB gzipped budget per game that fails the deploy (`web/build.sh`), a loading screen, and a message when WebGPU isn't available or finds no adapter.
@@ -136,6 +137,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 - [ ] Ethan's phone pass on the pool schedule, and on a nova of 40 seeds with cooldowns (he'll judge whether piling up needs more).
 - [ ] Ethan's phone pass on the digit padding and largest size. (Settled 2026-12-06: light shadows on dark digits stay at 80%, letter suffixes after T, the score abbreviates past 9 digits.)
 - [ ] Ethan's phone pass on the nova and exclusion flair (Blob's "In-dev" profile), and which values ship.
+- [ ] Ethan's look through Blob's implementation zoo on his phone: which cards are missing, and whether 8 s suits them all.
 
 ## Open decisions
 
@@ -228,3 +230,4 @@ None right now.
 | 2026-12-27 | Features still being tried ship switched off and are switched on in a built-in "In-dev" profile. | Blob Merge has players now, so what they see changes only when Ethan says so. |
 | 2026-12-27 | A freeze frame stops the game's clock in the app, not in `crates/blob`, and holds launches made meanwhile. | It's presentation, so the rules stay the same with it on or off, and rapid-fire launching loses nothing. |
 | 2026-12-27 | Each game has a version, x.y.z, starting at 1.0.0: x when Ethan calls a new iteration, y for what players notice as new, z for revisions. It lives in the top line of `apps/<game>/VERSIONS.md`, one line per change, and shows in the menu. | Ethan asked for version numbers with a light touch. Several pull requests are often open at once: two that take the same number both edit the top of the file, so they conflict instead of quietly sharing it, and a test checks the sequence. |
+| 2026-12-27 | Blob's playfield (`apps/blob/src/stage.rs`) is split from the app, and the implementation zoo runs one per card. The view isn't a tunable, so no profile or "Copy values" holds it, and each visit starts on Play; the game in progress waits. | Ethan asked for honest loops of the effects in the engine: the same code draws both, and only the starting conditions are staged. |

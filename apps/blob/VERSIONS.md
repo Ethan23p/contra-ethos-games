@@ -2,6 +2,7 @@
 
 Newest first; the top line is the version the game shows. How the numbers work is in CLAUDE.md, under Versions.
 
+- 1.1.1 (2026-12-27): A page of every effect, playing on a loop, behind Dev mode: pick Implementation zoo on the config panel's View card.
 - 1.1.0 (2026-12-27): The values in the pool show as a row of blobs instead of text.
 - 1.0.1 (2026-12-27): Novas and exclusions have new effects and freeze frames to try, switched off unless you pick the In-dev profile.
 - 1.0.0 (2026-12-27): The first numbered version: the game as it stands, with its version shown in the menu.
