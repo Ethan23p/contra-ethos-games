@@ -592,13 +592,13 @@ mod tests {
     }
 
     #[test]
-    fn flair_ships_off_and_is_on_in_dev() {
-        let c = Config::default();
-        assert_eq!([c.nova_freeze, c.nova_dim, c.nova_rays, c.nova_glow, c.nova_shake], [0.0; 5]);
-        assert_eq!([c.exclude_freeze, c.exclude_dim, c.exclude_flash, c.exclude_strike, c.exclude_shake], [0.0; 5]);
-        assert!(c.nova_sparks == 0 && c.exclude_shards == 0 && !c.exclude_label);
-        let d = Config::in_dev();
-        assert!(d.nova_freeze > 0.0 && d.exclude_freeze > 0.0);
+    fn flair_still_being_tried_ships_off_and_is_on_in_dev() {
+        let (c, d) = (Config::default(), Config::in_dev());
+        let trying = |c: &Config| {
+            let drops = [c.nova_sparks, c.exclude_drops].map(|n| n as f32);
+            [&[c.nova_dim, c.nova_rays, c.nova_glow, c.nova_flash, c.exclude_dim, c.exclude_flash][..], &drops].concat()
+        };
+        assert!(trying(&c).iter().all(|v| *v == 0.0) && trying(&d).iter().all(|v| *v > 0.0));
         assert!(d.rules() == c.rules() && d.physics() == c.physics(), "in-dev only changes the look");
     }
 

@@ -366,7 +366,7 @@ mod tests {
                 assert_eq!(novas, e.name == "Nova", "{name}: nova");
                 assert_eq!(left, e.name == "Exclusion", "{name}: exclusion");
                 assert_eq!(ended, e.name == "Overflow", "{name}: end");
-                assert_eq!(frozen, i == 1 && (novas || left), "{name}: freeze");
+                assert_eq!(frozen, i < 2 && (novas || left), "{name}: freeze");
                 let still = ["Goo", "Overflow", "Glimmer", "Values"].contains(&e.name);
                 assert_eq!(merges, !still, "{name}: merges");
             }
@@ -382,6 +382,25 @@ mod tests {
         let mut least = u32::MAX;
         play(exhibit("Exclusion"), &c, |s| least = s.game.field.blobs.iter().map(|b| b.value.exp()).min().unwrap_or(0));
         assert_eq!(least, 13, "the 2s left, then the 4s");
+    }
+
+    #[test]
+    fn everything_happens_before_a_section_restarts() {
+        let c = Config::default();
+        for (name, merges) in [("Merge", 3), ("Chain", 6), ("Bonds", 2), ("Exclusion", 2)] {
+            let mut last = 0.0;
+            let mut starts = Vec::new();
+            play(exhibit(name), &c, |s| {
+                for (_, t) in s.flashes.iter().filter(|(f, _)| matches!(f, Flash::Ring { .. })) {
+                    if !starts.contains(t) {
+                        starts.push(*t);
+                        last = s.time;
+                    }
+                }
+            });
+            assert_eq!(starts.len(), merges, "{name}");
+            assert!(last < c.zoo_loop - 0.4, "{name}: the last at {last} s");
+        }
     }
 
     #[test]

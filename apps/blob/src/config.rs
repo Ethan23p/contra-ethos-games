@@ -115,7 +115,7 @@ pub struct Config {
     /// The seconds left over the field: from when (0 is off), and opacity.
     pub warn_from: i32,
     pub warn_count: f32,
-    /// Nova flair, all off as shipped: how long the game freezes on one, how
+    /// Nova flair: how long the game freezes on one, how
     /// far everything else dims, the rays' opacity, how many glints it throws
     /// and how far the field shakes, in ems.
     pub nova_freeze: f32,
@@ -123,7 +123,7 @@ pub struct Config {
     pub nova_rays: f32,
     /// The light the last blob gathers while frozen.
     pub nova_glow: f32,
-    /// The burst every nova has, on as shipped: the flash where the last blob
+    /// The burst every nova has: the flash where the last blob
     /// was, and the shockwave.
     pub nova_flash: f32,
     pub nova_wave: f32,
@@ -131,7 +131,7 @@ pub struct Config {
     pub nova_name: f32,
     pub nova_sparks: i32,
     pub nova_shake: f32,
-    /// Exclusion flair, all off as shipped: the freeze, dim and shake as for a
+    /// Exclusion flair: the freeze, dim and shake as for a
     /// nova, a flash on each blob leaving, a stroke crossing it out, shards of
     /// its own colour, and a line naming the value that left the pool.
     pub exclude_freeze: f32,
@@ -141,7 +141,7 @@ pub struct Config {
     pub exclude_shards: i32,
     pub exclude_shake: f32,
     pub exclude_label: bool,
-    /// The droplets every blob leaving has, on as shipped.
+    /// The droplets every blob leaving can have.
     pub exclude_drops: i32,
     /// The implementation zoo: how long each section plays before it restarts,
     /// how fast, and how narrow one may get before a row holds one fewer.
@@ -198,6 +198,16 @@ impl Default for Config {
             digit_outline_width: 0.045,
             digit_shadow_x: 0.055,
             digit_shadow_y: 0.045,
+            // Ethan's pick of the flair in the implementation zoo, 2026-12-27.
+            nova_freeze: 0.45,
+            nova_flash: 0.0,
+            nova_shake: 0.5,
+            exclude_freeze: 0.3,
+            exclude_strike: 0.9,
+            exclude_drops: 0,
+            exclude_shards: 9,
+            exclude_shake: 0.2,
+            exclude_label: true,
             ..Self::from_physics(Physics::default())
         }
     }
@@ -284,7 +294,7 @@ impl Config {
             exclude_shake: 0.0,
             exclude_label: false,
             exclude_drops: 5,
-            zoo_loop: 8.0,
+            zoo_loop: 4.5,
             zoo_speed: 1.0,
             zoo_card: 19.0,
             ceiling: r.ceiling as i32,
@@ -309,19 +319,14 @@ impl Config {
     /// features ship off and are turned on here until Ethan calls them done.
     pub fn in_dev() -> Self {
         Self {
-            nova_freeze: 0.45,
             nova_dim: 0.6,
             nova_rays: 0.55,
             nova_glow: 1.0,
+            nova_flash: 0.8,
             nova_sparks: 26,
-            nova_shake: 0.5,
-            exclude_freeze: 0.3,
             exclude_dim: 0.45,
             exclude_flash: 0.8,
-            exclude_strike: 0.9,
-            exclude_shards: 9,
-            exclude_shake: 0.2,
-            exclude_label: true,
+            exclude_drops: 5,
             ..Self::default()
         }
     }
