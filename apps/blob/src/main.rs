@@ -18,13 +18,14 @@ use engine::number::{abbreviate, abbreviate_past};
 use engine::{Anchor, App, Frame, Input, Menu, Phase, Reply, Screen, Shapes, Tuner, View};
 
 use config::Config;
-use look::{BG, Birth, DIM, Drawn, Drops, LINE, RED, TEXT, rgb, rgba};
+use look::{BG, Birth, DIM, Drawn, Drops, GOLD, LINE, RED, TEXT, rgb, rgba};
 
 /// Height of the band at the top, in ems.
 const BAND: f32 = 3.5;
 const SAVE_KEY: &str = "blob-game";
 /// The saved game's colour draw (`look::draw_group_colours`).
 const COLOURS_KEY: &str = "blob-colours";
+const BEST_KEY: &str = "blob-best";
 /// How often a game in play is saved, s.
 const SAVE_EVERY: f32 = 0.5;
 
@@ -54,6 +55,8 @@ struct BlobApp {
     /// The seed of this game's colour draw.
     colours: u64,
     menu: Menu,
+    /// The highest score reached on this device.
+    best: BigUint,
     /// Whether the game is saved as it goes; off for headless snapshots.
     persist: bool,
     saved: f32,
@@ -119,6 +122,7 @@ impl BlobApp {
             fx: Rng::new(seed ^ 0x5eed),
             colours: 0,
             menu: Menu::new(Anchor::TOP, Vec2::new(0.0, 1.75)),
+            best: BigUint::ZERO,
             persist: false,
             saved: 0.0,
         };
@@ -141,6 +145,9 @@ impl BlobApp {
             self.prev.clear();
             self.prev_centre = self.game.field.centre;
         }
+        // Without a best yet, the game under way is the best so far.
+        let best = engine::tune::storage::load(BEST_KEY).and_then(|t| t.trim().parse().ok());
+        self.best = best.unwrap_or_else(|| self.game.score.clone());
         self
     }
 
@@ -149,7 +156,14 @@ impl BlobApp {
         if self.persist {
             engine::tune::storage::save(SAVE_KEY, &self.game.to_save());
             engine::tune::storage::save(COLOURS_KEY, &self.colours.to_string());
+            engine::tune::storage::save(BEST_KEY, &self.best.to_string());
         }
+    }
+
+    /// Forgets the best score; the game under way can set the next one.
+    fn reset_best(&mut self) {
+        self.best = BigUint::ZERO;
+        self.save();
     }
 
     fn reset(&mut self) {
@@ -248,7 +262,12 @@ impl App for BlobApp {
         self.game.rules = self.tuner.current.rules();
         self.prev = self.game.field.blobs.iter().map(|b| (b.id, b.pos)).collect();
         self.prev_centre = self.game.field.centre;
+        let score = self.game.score.clone();
         self.game.step(&physics, dt);
+        // Only on scoring, so a best just reset stays gone until then.
+        if self.game.score > score && self.game.score > self.best {
+            self.best = self.game.score.clone();
+        }
         let c = self.tuner.current.clone();
         let r = c.radius * c.drawn;
         for e in self.game.take_events() {
@@ -450,6 +469,10 @@ impl App for BlobApp {
         let hint = format!("POOL {} – {}", abbreviate(low), abbreviate(high));
         let size = screen.em(0.7);
         s.text(left(s, size, &hint, 2.75), size, &hint, rgb(DIM));
+        if self.best > BigUint::ZERO {
+            let best = format!("BEST {}", abbreviate_past(&self.best, SCORE_DIGITS));
+            s.text(left(s, size, &best, 3.75), size, &best, rgb(DIM));
+        }
         if let Some(&(g, v)) = g.queue.get(1) {
             let next = screen.at(Anchor::TOP_RIGHT, Vec2::new(-screen.em(2.0), screen.em(1.75)));
             look::draw_one(s, &c, next, screen.em(1.0), g, v, Some(v) == peak, now);
@@ -463,8 +486,14 @@ impl App for BlobApp {
             let mid = screen.size * 0.5;
             s.text(mid - Vec2::new(0.0, screen.em(2.2)), screen.em(1.0), "OVERFLOW", rgba(RED, k));
             s.text(mid, screen.em(2.6), &abbreviate_past(&self.game.score, SCORE_DIGITS), rgba(TEXT, k));
+            let best = if self.game.score > BigUint::ZERO && self.game.score == self.best {
+                "NEW BEST".to_string()
+            } else {
+                format!("BEST {}", abbreviate_past(&self.best, SCORE_DIGITS))
+            };
+            s.text(mid + Vec2::new(0.0, screen.em(2.1)), screen.em(1.0), &best, rgba(GOLD, k));
             if self.time - t > 1.0 {
-                s.text(mid + Vec2::new(0.0, screen.em(2.4)), screen.em(0.8), "TAP TO PLAY AGAIN", rgb(DIM));
+                s.text(mid + Vec2::new(0.0, screen.em(4.0)), screen.em(0.8), "TAP TO PLAY AGAIN", rgb(DIM));
             }
         }
         self.menu.draw(s, screen);
@@ -484,8 +513,16 @@ impl App for BlobApp {
     }
 
     fn config_actions(&mut self, ui: &mut engine::egui::Ui) {
-        if ui.add(engine::egui::Button::new("New game").min_size([ui.available_width(), 0.0].into())).clicked() {
+        use engine::egui::Button;
+        let half = [(ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 0.0];
+        if ui.add(Button::new("New game").min_size(half.into())).clicked() {
             self.reset();
+        }
+        if ui.add_enabled(self.best > BigUint::ZERO, Button::new("Reset best").min_size(half.into())).clicked() {
+            let best = abbreviate_past(&self.best, SCORE_DIGITS);
+            if engine::tune::confirm(&format!("Reset your best score? It's {best}, and this can't be undone.")) {
+                self.reset_best();
+            }
         }
     }
 }
@@ -599,4 +636,46 @@ fn main() {
         }
     }
     engine::run(BlobApp::new(Tuner::new(), fresh_seed()).resume());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Launches at the centre until the score rises past where it was.
+    fn play_until_scoring(app: &mut BlobApp) {
+        let score = app.game.score.clone();
+        for step in 0..6000 {
+            if step % 120 == 0 {
+                app.launch();
+            }
+            app.update(1.0 / 120.0);
+            if app.game.score > score {
+                return;
+            }
+        }
+        panic!("nothing merged");
+    }
+
+    #[test]
+    fn best_follows_the_score_and_outlives_the_game() {
+        let mut app = BlobApp::new(Tuner::unsaved(), 7);
+        play_until_scoring(&mut app);
+        let best = app.game.score.clone();
+        assert_eq!(app.best, best);
+        app.reset();
+        assert_eq!((&app.game.score, &app.best), (&BigUint::ZERO, &best));
+    }
+
+    #[test]
+    fn best_stays_reset_until_the_next_points() {
+        let mut app = BlobApp::new(Tuner::unsaved(), 7);
+        play_until_scoring(&mut app);
+        app.reset_best();
+        app.game.field = blob::Field::new();
+        app.update(1.0 / 120.0);
+        assert_eq!(app.best, BigUint::ZERO);
+        play_until_scoring(&mut app);
+        assert_eq!(app.best, app.game.score);
+    }
 }
