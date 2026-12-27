@@ -594,7 +594,7 @@ mod tests {
     #[test]
     fn flair_ships_off_and_is_on_in_dev() {
         let c = Config::default();
-        assert_eq!([c.nova_freeze, c.nova_dim, c.nova_rays, c.nova_shake], [0.0; 4]);
+        assert_eq!([c.nova_freeze, c.nova_dim, c.nova_rays, c.nova_glow, c.nova_shake], [0.0; 5]);
         assert_eq!([c.exclude_freeze, c.exclude_dim, c.exclude_flash, c.exclude_strike, c.exclude_shake], [0.0; 5]);
         assert!(c.nova_sparks == 0 && c.exclude_shards == 0 && !c.exclude_label);
         let d = Config::in_dev();

@@ -118,6 +118,12 @@ pub struct Config {
     pub nova_freeze: f32,
     pub nova_dim: f32,
     pub nova_rays: f32,
+    /// The light the last blob gathers while frozen.
+    pub nova_glow: f32,
+    /// The burst every nova has, on as shipped: the flash where the last blob
+    /// was, and the shockwave.
+    pub nova_flash: f32,
+    pub nova_wave: f32,
     pub nova_sparks: i32,
     pub nova_shake: f32,
     /// Exclusion flair, all off as shipped: the freeze, dim and shake as for a
@@ -132,6 +138,8 @@ pub struct Config {
     pub exclude_label: bool,
     /// The implementation zoo: how long each card plays before it restarts, how
     /// fast, and how narrow a card may get before a row holds one fewer.
+    /// Each card with only its own effect on, rather than all that are on.
+    pub zoo_alone: bool,
     pub zoo_loop: f32,
     pub zoo_speed: f32,
     pub zoo_card: f32,
@@ -254,6 +262,9 @@ impl Config {
             nova_freeze: 0.0,
             nova_dim: 0.0,
             nova_rays: 0.0,
+            nova_glow: 0.0,
+            nova_flash: 0.8,
+            nova_wave: 0.7,
             nova_sparks: 0,
             nova_shake: 0.0,
             exclude_freeze: 0.0,
@@ -263,6 +274,7 @@ impl Config {
             exclude_shards: 0,
             exclude_shake: 0.0,
             exclude_label: false,
+            zoo_alone: false,
             zoo_loop: 8.0,
             zoo_speed: 1.0,
             zoo_card: 10.0,
@@ -291,6 +303,7 @@ impl Config {
             nova_freeze: 0.45,
             nova_dim: 0.6,
             nova_rays: 0.55,
+            nova_glow: 1.0,
             nova_sparks: 26,
             nova_shake: 0.5,
             exclude_freeze: 0.3,
@@ -482,6 +495,9 @@ impl Tunable for Config {
         s.group("Nova flair")
             .float("nova_freeze", "Freeze frame", "s", 0.0..=3.0, 0.01, |c| &mut c.nova_freeze)
             .float("nova_dim", "Dim everything else", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_dim)
+            .float("nova_glow", "Glow while frozen", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_glow)
+            .float("nova_flash", "Burst flash", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_flash)
+            .float("nova_wave", "Shockwave", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_wave)
             .float("nova_rays", "Rays", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_rays)
             .int("nova_sparks", "Glints thrown", "", 0..=200, |c| &mut c.nova_sparks)
             .float("nova_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.nova_shake);
@@ -494,6 +510,7 @@ impl Tunable for Config {
             .float("exclude_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.exclude_shake)
             .toggle("exclude_label", "Name the value that left", |c| &mut c.exclude_label);
         s.group("Implementation zoo")
+            .toggle("zoo_alone", "Each effect alone", |c| &mut c.zoo_alone)
             .float("zoo_loop", "Restart every", "s", 0.5..=60.0, 0.5, |c| &mut c.zoo_loop)
             .float("zoo_speed", "Speed", "×", 0.02..=8.0, 0.01, |c| &mut c.zoo_speed)
             .float("zoo_card", "Card width at least", "em", 5.0..=60.0, 0.5, |c| &mut c.zoo_card);

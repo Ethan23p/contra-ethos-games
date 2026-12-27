@@ -1,8 +1,10 @@
 //! The implementation zoo: a page of small playfields, one per effect, each
 //! set up so its effect happens and started over every few seconds. Every card
 //! is a [`Stage`], the same playfield the game runs, on the config panel's
-//! current values, so tuning shows here as it happens. Only the starting
-//! conditions are staged (`exhibits`).
+//! current values, every effect that's on included, so tuning shows here as it
+//! happens. Only the starting conditions are staged (`exhibits`), along with
+//! the few rules that make them happen; an effect that's off still shows on its
+//! own card, marked.
 
 mod exhibits;
 
@@ -240,7 +242,7 @@ mod tests {
 
     #[test]
     fn exhibits_show_what_they_name() {
-        let c = Config::default();
+        let c = Config { zoo_alone: true, ..Config::default() };
         for (section, e) in all() {
             let (mut novas, mut left, mut frozen, mut merges, mut ended) = (0, 0, false, 0, false);
             play(section, e.name, &c, |s| {
@@ -279,7 +281,7 @@ mod tests {
         play("Merging", "Chain", &c, |s| most = most.max(s.game.combo));
         assert_eq!(most, 7, "six merges in a row, 2 and 2 up to 128");
         let mut least = u32::MAX;
-        play("Exclusion", "Without flair", &c, |s| {
+        play("Exclusion", "Leaving", &c, |s| {
             least = s.game.field.blobs.iter().map(|b| b.value.exp()).min().unwrap_or(0)
         });
         assert_eq!(least, 13, "the 2s left, then the 4s");
@@ -304,9 +306,45 @@ mod tests {
         let rays = all().find(|(_, e)| e.name == "Rays").unwrap().1;
         assert_eq!(rays.config(&shipped).nova_rays, dev.nova_rays);
         assert!(rays.off_in_play(&shipped) && !rays.off_in_play(&dev));
-        assert_eq!(rays.config(&dev).nova_shake, 0.0, "one effect a card");
+        assert_eq!(rays.config(&shipped).nova_shake, 0.0, "only its own effect");
         let tuned = Config { nova_rays: 0.2, ..dev };
         assert_eq!(rays.config(&tuned).nova_rays, 0.2, "tuning shows at once");
+    }
+
+    #[test]
+    fn an_effect_turned_off_is_off_on_every_other_card() {
+        // Each effect in turn, off while all the rest are on.
+        for id in ["glimmer", "nova_dim", "nova_wave", "exclude_strike", "exclude_label", "warn_ring"] {
+            let mut c = Config::in_dev();
+            match id {
+                "glimmer" => c.glimmer = false,
+                "nova_dim" => c.nova_dim = 0.0,
+                "nova_wave" => c.nova_wave = 0.0,
+                "exclude_strike" => c.exclude_strike = 0.0,
+                "exclude_label" => c.exclude_label = false,
+                _ => c.warn_ring = 0.0,
+            }
+            let effects = |c: &Config| {
+                let flags = [c.glimmer, c.exclude_label, c.show_bonds].map(|on| on as u8 as f32);
+                let nova = [c.nova_freeze, c.nova_dim, c.nova_rays, c.nova_glow, c.nova_flash, c.nova_wave];
+                let exclude = [c.exclude_freeze, c.exclude_dim, c.exclude_flash, c.exclude_strike, c.exclude_shake];
+                let rest = [c.nova_shake, c.nova_sparks as f32, c.exclude_shards as f32, c.warn_ring, c.warn_edge];
+                [&flags[..], &nova, &exclude, &rest, &[c.warn_count]].concat()
+            };
+            for (section, e) in all() {
+                let same = effects(&e.config(&c)) == effects(&c);
+                assert_eq!(same, !e.off_in_play(&c), "{id} off, on {section}: {}", e.name);
+            }
+            assert_eq!(all().filter(|(_, e)| e.off_in_play(&c)).count(), 1, "{id}: only its own card is marked");
+        }
+    }
+
+    #[test]
+    fn each_effect_alone_leaves_the_others_out() {
+        let c = Config { zoo_alone: true, ..Config::in_dev() };
+        let rays = all().find(|(_, e)| e.name == "Rays").unwrap().1.config(&c);
+        assert!(rays.nova_rays > 0.0 && rays.nova_freeze > 0.0);
+        assert_eq!([rays.nova_shake, rays.nova_dim, rays.nova_glow], [0.0; 3]);
     }
 
     #[test]

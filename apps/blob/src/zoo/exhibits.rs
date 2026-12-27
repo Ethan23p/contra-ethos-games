@@ -1,4 +1,4 @@
-//! What each card shows: its starting conditions, and which effects are on.
+//! What each card shows: its starting conditions, and the effects it's about.
 
 use blob::{Field, Game, Value};
 use engine::glam::Vec2;
@@ -31,18 +31,19 @@ enum Reach {
     Ring,
 }
 
-/// Which of the [`DIALS`] a card leaves on.
+/// Which of the [`DIALS`] a card is about.
 enum Shows {
     /// The first is what the card is about; the rest are what it needs to show.
-    /// Any that's off in the current config runs as in the In-dev profile.
+    /// If the first is off in the current config, any of them that's off runs as
+    /// in the In-dev profile.
     One(&'static [&'static str]),
     /// Everything together, as the current config has it, or the In-dev
     /// profile if all of it is off.
     All(&'static [&'static str]),
 }
 
-/// A setting that turns an effect on. Cards run with every one off except the
-/// ones they show, so a card shows one thing.
+/// A setting that turns an effect on. With "Each effect alone" switched on, a
+/// card runs with every one off except the ones it shows.
 struct Dial {
     id: &'static str,
     off: fn(&Config) -> bool,
@@ -61,13 +62,17 @@ macro_rules! dials {
     };
 }
 
+/// Effects that are on as shipped, and part of what they belong to: a card runs
+/// with these as they're set, even with each effect alone.
+const BASE: &[Dial] = dials! { show_bonds nova_flash nova_wave };
+
 const DIALS: &[Dial] = dials! {
     glimmer warn_ring warn_edge warn_count
-    nova_freeze nova_dim nova_rays nova_sparks nova_shake
+    nova_freeze nova_dim nova_rays nova_glow nova_sparks nova_shake
     exclude_freeze exclude_dim exclude_flash exclude_strike exclude_shards exclude_shake exclude_label
 };
 
-const NOVA: Shows = Shows::All(&["nova_freeze", "nova_dim", "nova_rays", "nova_sparks", "nova_shake"]);
+const NOVA: Shows = Shows::All(&["nova_freeze", "nova_dim", "nova_rays", "nova_glow", "nova_sparks", "nova_shake"]);
 const EXCLUSION: Shows = Shows::All(&[
     "exclude_freeze",
     "exclude_dim",
@@ -81,16 +86,22 @@ const WARNING: Shows = Shows::All(&["warn_ring", "warn_edge", "warn_count"]);
 const PLAIN: Shows = Shows::One(&[]);
 
 impl Exhibit {
-    /// The card's config: the current one, with only its own effects on.
+    /// The card's config: exactly the current one, every other effect included,
+    /// except that what the card is about is borrowed from the In-dev profile
+    /// while it's off.
     pub fn config(&self, current: &Config) -> Config {
         let mut c = current.clone();
         let spare = Config::in_dev();
-        let borrow = matches!(self.shows, Shows::All(_)) && self.off_in_play(current);
-        for d in DIALS {
-            if !self.shows(d.id) {
-                (d.turn_off)(&mut c);
-            } else if borrow || (matches!(self.shows, Shows::One(_)) && (d.off)(current)) {
+        // Alone, an effect also gets the freeze it needs to show at all.
+        let borrow = self.off_in_play(current) || (c.zoo_alone && matches!(self.shows, Shows::One(_)));
+        for d in BASE.iter().chain(DIALS).filter(|d| self.shows(d.id)) {
+            if borrow && (d.off)(current) {
                 (d.copy)(&spare, &mut c);
+            }
+        }
+        if c.zoo_alone {
+            for d in DIALS.iter().filter(|d| !self.shows(d.id)) {
+                (d.turn_off)(&mut c);
             }
         }
         (self.tweak)(&mut c);
@@ -108,7 +119,7 @@ impl Exhibit {
 
     /// Whether the current config leaves out what the card is about.
     pub fn off_in_play(&self, current: &Config) -> bool {
-        let off = |id: &&str| DIALS.iter().any(|d| d.id == *id && (d.off)(current));
+        let off = |id: &&str| BASE.iter().chain(DIALS).any(|d| d.id == *id && (d.off)(current));
         match &self.shows {
             Shows::One(ids) => ids.first().is_some_and(off),
             Shows::All(ids) => ids.iter().all(off),
@@ -246,7 +257,6 @@ fn chain(c: &Config) -> Stage {
 /// stretched pair before the spring shows.
 fn bonded(c: &mut Config) {
     c.mode = 0;
-    c.show_bonds = true;
     c.well *= 0.15;
 }
 
@@ -353,6 +363,21 @@ fn lone_group(c: &mut Config) {
     c.group_nova = true;
 }
 
+/// The burst is part of every nova, so alone, these leave out its other half.
+fn only_wave(c: &mut Config) {
+    lone_group(c);
+    if c.zoo_alone {
+        c.nova_flash = 0.0;
+    }
+}
+
+fn only_flash(c: &mut Config) {
+    lone_group(c);
+    if c.zoo_alone {
+        c.nova_wave = 0.0;
+    }
+}
+
 /// Two of a group about to become its last blob, among a few of another.
 fn nova(c: &Config) -> Stage {
     let mut s = field(
@@ -457,7 +482,15 @@ pub const SECTIONS: &[(&str, &[Exhibit])] = &[
             exhibit("Goo", "Identical blobs flow together", Reach::Pairs(3.0), PLAIN, as_is, goo, stir),
             exhibit("Big merge", "Five at once, then three", Reach::Pairs(2.6), PLAIN, as_is, big_merge, watch),
             exhibit("Chain", "The combo climbs", Reach::Pairs(2.4), PLAIN, as_is, chain, watch),
-            exhibit("Bonds", "Tethers, when m is 3", Reach::Rim(1.3), PLAIN, bonded, bonds, third_ones),
+            exhibit(
+                "Bonds",
+                "Tethers, when m is 3",
+                Reach::Rim(1.3),
+                Shows::One(&["show_bonds"]),
+                bonded,
+                bonds,
+                third_ones,
+            ),
         ],
     ),
     (
@@ -473,10 +506,29 @@ pub const SECTIONS: &[(&str, &[Exhibit])] = &[
         "Nova",
         &[
             a_nova("Everything together", "All of the nova flair", NOVA),
-            a_nova("Without flair", "Shockwave, droplets, new seeds", PLAIN),
-            a_nova("Freeze frame", "The last blob gathers light", Shows::One(&["nova_freeze"])),
+            a_nova("Burst", "Shockwave, droplets, new seeds", PLAIN),
+            a_nova("Freeze frame", "The moment before the burst", Shows::One(&["nova_freeze"])),
+            a_nova("Glow", "The last blob gathers light", Shows::One(&["nova_glow", "nova_freeze"])),
             a_nova("Dim", "The rest of the field steps back", Shows::One(&["nova_dim", "nova_freeze"])),
             a_nova("Rays", "They grow through the freeze", Shows::One(&["nova_rays", "nova_freeze"])),
+            exhibit(
+                "Shockwave",
+                "Out from the last blob",
+                Reach::Rim(1.3),
+                Shows::One(&["nova_wave"]),
+                only_wave,
+                nova,
+                watch,
+            ),
+            exhibit(
+                "Flash",
+                "Where the last blob was",
+                Reach::Rim(1.3),
+                Shows::One(&["nova_flash"]),
+                only_flash,
+                nova,
+                watch,
+            ),
             a_nova("Glints", "Thrown by the burst", Shows::One(&["nova_sparks"])),
             a_nova("Shake", "With the burst", Shows::One(&["nova_shake"])),
         ],
@@ -485,7 +537,7 @@ pub const SECTIONS: &[(&str, &[Exhibit])] = &[
         "Exclusion",
         &[
             an_exclusion("Everything together", "All of the exclusion flair", EXCLUSION),
-            an_exclusion("Without flair", "They grey out and deflate", PLAIN),
+            an_exclusion("Leaving", "They grey out and deflate", PLAIN),
             an_exclusion("Freeze frame", "On the blobs about to leave", Shows::One(&["exclude_freeze"])),
             an_exclusion("Dim", "All but the ones leaving", Shows::One(&["exclude_dim", "exclude_freeze"])),
             an_exclusion("Flash", "On each blob leaving", Shows::One(&["exclude_flash", "exclude_freeze"])),
