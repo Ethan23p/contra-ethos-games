@@ -92,6 +92,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [x] Digit pass (2026-12-06): the shadow takes the colour opposite the digits (light digits get a dark shadow, dark digits a light one); values abbreviate from five digits (16384 is 16k, then M, B, T, aa, ab, … without end, `engine::number`); values have no ceiling (`blob::Value` keeps the exponent, the score is an exact big integer); digits fit the blob less a padding, capped at a largest size; the pool line shows only its lowest and highest values; text edges are smooth at any size (the glyph atlas is supersampled 8× and baked at build time by `crates/engine/build.rs`).
 - [x] Pool difficulty schedule (2026-12-07): growth (every value from 2), grace from 4096 (the floor rises, the pool holds at 11 values), slip from 512k (one more value every 4th doubling), a new group at 16M; grace → slip → group repeats as eras of 12 doublings up to 6 groups (`Rules::width`, `Rules::groups`, on `Game::record`). Replaces the random levers. `cargo run -p blob --example pool` prints the pool per peak.
 - [x] Nova cooldowns (2026-12-09): each nova seed sits out merging for its own random time, up to `Rules::nova_cooldown` (3 s, then 1 s from 2026-12-13), so big seeds merge in steps (`Blob::cooldown`; config "Nova seeds wait up to"). Nova seeds per group now go to 100.
+- [x] Nova and exclusion flair (2026-12-27), off as shipped and on in the "In-dev" profile (`Config::in_dev`): a freeze frame for each, the field dimming, rays, glints and a shake for a nova; a flash, a cross-out stroke, shards, a shake and "2 OUT" for an exclusion. Launches made during a freeze are held and leave when it ends.
 
 ### 4. Publish
 - [x] Release builds: a 1.25 MB gzipped budget per game that fails the deploy (`web/build.sh`), a loading screen, and a message when WebGPU isn't available or finds no adapter.
@@ -133,6 +134,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 - [ ] Phase 5 design pass, when Ethan calls it.
 - [ ] Ethan's phone pass on the pool schedule, and on a nova of 40 seeds with cooldowns (he'll judge whether piling up needs more).
 - [ ] Ethan's phone pass on the digit padding and largest size. (Settled 2026-12-06: light shadows on dark digits stay at 80%, letter suffixes after T, the score abbreviates past 9 digits.)
+- [ ] Ethan's phone pass on the nova and exclusion flair (Blob's "In-dev" profile), and which values ship.
 
 ## Open decisions
 
@@ -221,3 +223,5 @@ None right now.
 | 2026-12-24 | Dice gets experiment controls, all off by default: `uniformity` (clusters all one value), `board_match` (odds blend from the 90% ratio toward each value's share of the board) and `distinct_slots` (staged pieces lead with different values). Pieces staged goes to 12, changes mid-game, and tiles the staging space. | Ethan wants to find out what makes the game hard by playing the extremes: every value on offer, uniform clusters, pulls that mirror the board. |
 | 2026-12-25 | The config panel can show charts: a schema declares one (`Schema::chart`), the game fills it in (`Tuner::set_chart`), and it pins like any card. Dice's first is "Pull odds": each value's exact share of the next piece's dice, marked with its share if the board's mix didn't count, and the cluster sizes. | Ethan wanted to see the distribution while tuning. The odds are worked out exactly from the same draw the spawns use, and a test checks them against dealt clusters, so the chart can't drift from the game. |
 | 2026-12-27 | Dice defaults from Ethan's play: value ratio 90 → 50%, board match 0 → 35%, average cluster size 1.85 → 1.7, size variety 100 → 74% (sizes 44 / 41 / 14). | Low values stay the common ones, and the board's share of the odds is what lifts pulls as the game climbs. This is the shape Ethan described from the start: mostly low, some suited to the board. |
+| 2026-12-27 | Features still being tried ship switched off and are switched on in a built-in "In-dev" profile. | Blob Merge has players now, so what they see changes only when Ethan says so. |
+| 2026-12-27 | A freeze frame stops the game's clock in the app, not in `crates/blob`, and holds launches made meanwhile. | It's presentation, so the rules stay the same with it on or off, and rapid-fire launching loses nothing. |

@@ -462,7 +462,7 @@ impl Game {
         for seed in &mut self.field.blobs[seeds..] {
             seed.cooldown = self.rng.unit() as f32 * longest;
         }
-        self.events.push(Event::Nova { value, at: b.pos, bonus: self.rules.nova_bonus });
+        self.events.push(Event::Nova { group: b.group, value, at: b.pos, bonus: self.rules.nova_bonus });
     }
 
     /// Ending: the game ends when any blob stays outside the rim for the

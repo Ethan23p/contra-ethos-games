@@ -90,6 +90,7 @@ pub enum Event {
     /// A merge left one blob of its group: it scored `bonus` and became a
     /// fresh seed.
     Nova {
+        group: u8,
         value: Value,
         at: Vec2,
         bonus: u64,
