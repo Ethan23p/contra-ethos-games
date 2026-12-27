@@ -285,13 +285,14 @@ pub fn pool_rows(count: usize, width: f32, pitch: f32) -> Vec<usize> {
 /// `rows` is from [`pool_rows`]; `top` is the middle of the first row's top edge.
 pub fn draw_pool(s: &mut Shapes, c: &Config, pool: &[Value], rows: &[usize], top: Vec2, r: f32, pitch: f32) {
     // A grey from the background toward the text: every hue can be a group's.
-    let fill = mix(rgb(BG), rgb(TEXT), 0.25);
+    let mut fill = mix(rgb(BG), rgb(TEXT), 0.25);
+    fill[3] = c.pool_opacity;
     let mut values = pool.iter();
     for (row, &n) in rows.iter().enumerate() {
         for (k, &value) in values.by_ref().take(n).enumerate() {
             let at = top + Vec2::new((k as f32 - (n as f32 - 1.0) * 0.5) * pitch, r + row as f32 * pitch);
             s.goo(&[(at, r)], &[], &Goo { fill, ..Goo::default() });
-            number(s, c, at, r, fill, value, false, 1.0);
+            number(s, c, at, r, fill, value, false, c.pool_opacity);
         }
     }
 }

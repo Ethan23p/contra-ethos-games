@@ -337,9 +337,10 @@ impl App for BlobApp {
         let centre = self.prev_centre.lerp(self.game.field.centre, a);
         let pool = self.game.pool();
         let pitch = c.pool_size * POOL_PITCH;
-        let rows =
-            look::pool_rows(pool.len(), screen.size.x / screen.em - 2.0 * POOL_MARGIN + pitch - c.pool_size, pitch);
-        let band = READOUT + rows.len() as f32 * pitch;
+        let shown = if c.pool_opacity > 0.0 { pool.len() } else { 0 };
+        let rows = look::pool_rows(shown, screen.size.x / screen.em - 2.0 * POOL_MARGIN + pitch - c.pool_size, pitch);
+        // However big the blobs are set, the field keeps some of the screen.
+        let band = (READOUT + rows.len() as f32 * pitch).min(screen.size.y / screen.em * 0.6);
         // The first frame has nothing to ease from.
         let ease = if self.band > 0.0 { 1.0 - (-6.0 * f.dt).exp() } else { 1.0 };
         self.band += (band - self.band) * ease;
