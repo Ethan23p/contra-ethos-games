@@ -210,6 +210,8 @@ impl App for BlobApp {
 
     fn update(&mut self, dt: f32) {
         self.pick_view();
+        // What a step throws takes its colour now, before the frame is drawn.
+        look::set_ramps(&self.tuner.current);
         if self.menu.open {
             self.stage.still();
             if let Some(zoo) = &mut self.zoo {
@@ -595,8 +597,8 @@ mod tests {
     fn flair_still_being_tried_ships_off_and_is_on_in_dev() {
         let (c, d) = (Config::default(), Config::in_dev());
         let trying = |c: &Config| {
-            let drops = [c.nova_sparks, c.exclude_drops].map(|n| n as f32);
-            [&[c.nova_dim, c.nova_rays, c.nova_glow, c.nova_flash, c.exclude_dim, c.exclude_flash][..], &drops].concat()
+            let sparks = c.nova_sparks as f32;
+            [c.nova_dim, c.nova_rays, c.nova_glow, c.nova_flash, c.exclude_dim, c.exclude_flash, sparks]
         };
         assert!(trying(&c).iter().all(|v| *v == 0.0) && trying(&d).iter().all(|v| *v > 0.0));
         assert!(d.rules() == c.rules() && d.physics() == c.physics(), "in-dev only changes the look");

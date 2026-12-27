@@ -223,7 +223,7 @@ impl Stage {
                         c.nova_drops.max(0) as usize,
                         (260.0, 560.0),
                         (0.12, 0.26),
-                        look::gold(),
+                        look::blob_color(group, value),
                         self.time,
                         0.8,
                     );

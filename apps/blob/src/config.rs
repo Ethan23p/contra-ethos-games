@@ -141,7 +141,7 @@ pub struct Config {
     pub exclude_shards: i32,
     pub exclude_shake: f32,
     pub exclude_label: bool,
-    /// The droplets every blob leaving can have.
+    /// The droplets every blob leaving has.
     pub exclude_drops: i32,
     /// The implementation zoo: how long each section plays before it restarts,
     /// how fast, and how narrow one may get before a row holds one fewer.
@@ -204,7 +204,6 @@ impl Default for Config {
             nova_shake: 0.5,
             exclude_freeze: 0.3,
             exclude_strike: 0.9,
-            exclude_drops: 0,
             exclude_shards: 9,
             exclude_shake: 0.2,
             exclude_label: true,
@@ -326,7 +325,6 @@ impl Config {
             nova_sparks: 26,
             exclude_dim: 0.45,
             exclude_flash: 0.8,
-            exclude_drops: 5,
             ..Self::default()
         }
     }
