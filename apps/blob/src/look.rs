@@ -253,7 +253,7 @@ pub fn draw_field(s: &mut Shapes, c: &Config, blobs: &[Drawn], bonds: &[(u32, u3
     for b in blobs {
         // Merging blobs fade their numbers as they flow together.
         let fade = if b.merging.is_some() { 0.3 } else { 1.0 };
-        number(s, c, b.pos, b.r, b.group, b.value, Some(b.value) == peak && c.glimmer, fade);
+        number(s, c, b.pos, b.r, blob_color(b.group, b.value), b.value, Some(b.value) == peak && c.glimmer, fade);
     }
     if c.glimmer {
         for b in blobs.iter().filter(|b| Some(b.value) == peak) {
@@ -270,7 +270,31 @@ pub fn draw_one(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value:
         st.sheen_at = sweep(time, c.glimmer_period, 1.0);
     }
     s.goo(&[(pos, r)], &[], &st);
-    number(s, c, pos, r, group, value, gold && c.glimmer, 1.0);
+    number(s, c, pos, r, blob_color(group, value), value, gold && c.glimmer, 1.0);
+}
+
+/// How the pool's `count` blobs split into centred rows, a blob `pitch` apart
+/// within `width` (a pitch per blob): as few rows as fit, as even as they go, the longer ones first.
+pub fn pool_rows(count: usize, width: f32, pitch: f32) -> Vec<usize> {
+    let fit = ((width / pitch.max(1e-3)) as usize).max(1);
+    let rows = count.div_ceil(fit);
+    (0..rows).map(|i| count / rows + usize::from(i < count % rows)).collect()
+}
+
+/// The pool's values, lowest first, as plain blobs in no group's colour.
+/// `rows` is from [`pool_rows`]; `top` is the middle of the first row's top edge.
+pub fn draw_pool(s: &mut Shapes, c: &Config, pool: &[Value], rows: &[usize], top: Vec2, r: f32, pitch: f32) {
+    // A grey from the background toward the text: every hue can be a group's.
+    let mut fill = mix(rgb(BG), rgb(TEXT), 0.25);
+    fill[3] = c.pool_opacity;
+    let mut values = pool.iter();
+    for (row, &n) in rows.iter().enumerate() {
+        for (k, &value) in values.by_ref().take(n).enumerate() {
+            let at = top + Vec2::new((k as f32 - (n as f32 - 1.0) * 0.5) * pitch, r + row as f32 * pitch);
+            s.goo(&[(at, r)], &[], &Goo { fill, ..Goo::default() });
+            number(s, c, at, r, fill, value, false, c.pool_opacity);
+        }
+    }
 }
 
 /// A blob's value in light or dark digits, whichever reads best on the blob,
@@ -278,10 +302,10 @@ pub fn draw_one(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value:
 /// The number fits the blob less the padding. Glyph outlines sit outside the
 /// stroke.
 #[allow(clippy::too_many_arguments)]
-pub fn number(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, group: u8, value: Value, gold: bool, fade: f32) {
+pub fn number(s: &mut Shapes, c: &Config, pos: Vec2, r: f32, fill: [f32; 4], value: Value, gold: bool, fade: f32) {
     let text = number::abbreviate(value);
     let size = s.text_size_in_circle(&text, r * (1.0 - c.digit_padding)).min(r * c.digit_max).max(0.0);
-    let ink = palette::legible_on(blob_color(group, value), &DIGITS);
+    let ink = palette::legible_on(fill, &DIGITS);
     let other = if ink == DIGITS[0] { DIGITS[1] } else { DIGITS[0] };
     let edge = if gold { GOLD } else { other };
     if c.digit_shadow > 0.0 {
@@ -394,7 +418,7 @@ pub fn charging(s: &mut Shapes, c: &Config, at: Vec2, r: f32, group: u8, value: 
     let mut st = style(c, group, value, false, r);
     st.fill = mix(st.fill, shine(), 0.75 * k * k);
     s.goo(&[(at, r)], &[], &st);
-    number(s, c, at, r, group, value, false, 1.0 - k * k);
+    number(s, c, at, r, blob_color(group, value), value, false, 1.0 - k * k);
 }
 
 /// A nova's rays: slivers of light turning around `at`, out to `reach`.
@@ -568,4 +592,19 @@ pub fn gold() -> [f32; 4] {
 
 pub fn shine() -> [f32; 4] {
     rgb(SHINE)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pool_rows_hold_every_value_and_stay_even() {
+        assert_eq!(pool_rows(3, 100.0, 10.0), [3]);
+        assert_eq!(pool_rows(10, 100.0, 10.0), [10]);
+        assert_eq!(pool_rows(11, 100.0, 10.0), [6, 5]);
+        assert_eq!(pool_rows(26, 100.0, 10.0), [9, 9, 8]);
+        // Narrower than one blob still places them all.
+        assert_eq!(pool_rows(2, 5.0, 10.0), [1, 1]);
+    }
 }

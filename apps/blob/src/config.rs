@@ -89,6 +89,10 @@ pub struct Config {
     pub sparkles: i32,
     pub glint_rate: f32,
     pub wobble: f32,
+    /// The pool's blobs under the score: their diameter in ems, and opacity
+    /// (0 hides them and gives their room back).
+    pub pool_size: f32,
+    pub pool_opacity: f32,
     /// The overflow warning waits this long, so a launch crossing in from the
     /// ring doesn't set it off.
     pub warn_after: f32,
@@ -227,6 +231,8 @@ impl Config {
             sparkles: 3,
             glint_rate: 0.6,
             wobble: 0.22,
+            pool_size: 1.75,
+            pool_opacity: 1.0,
             warn_after: 1.0,
             warn_ring: 0.9,
             warn_ring_size: 2.6,
@@ -421,6 +427,14 @@ impl Tunable for Config {
             .float("blend", "Goo blend", "× radius", 0.0..=2.0, 0.01, |c| &mut c.blend)
             .float("link_width", "Bond tether width", "× radius", 0.0..=1.0, 0.01, |c| &mut c.link_width)
             .float("wobble", "Merge pop wobble", "× size", 0.0..=1.0, 0.01, |c| &mut c.wobble);
+        s.group("Pool display").float("pool_size", "Size", "em", 0.5..=6.0, 0.05, |c| &mut c.pool_size).float(
+            "pool_opacity",
+            "Opacity",
+            "",
+            0.0..=1.0,
+            0.01,
+            |c| &mut c.pool_opacity,
+        );
         s.group("Value colours")
             .float("ramp_half_period", "Dark to light over", "doublings", 0.5..=64.0, 0.1, |c| &mut c.ramp_half_period)
             .toggle("ramp_smooth", "Blend between palette colours", |c| &mut c.ramp_smooth)
