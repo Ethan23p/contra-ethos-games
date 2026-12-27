@@ -20,8 +20,13 @@ use engine::{Anchor, App, Frame, Input, Menu, Phase, Reply, Screen, Shapes, Tune
 use config::Config;
 use look::{BG, Birth, DIM, Drawn, Drops, GOLD, LINE, RED, TEXT, rgb, rgba};
 
-/// Height of the band at the top, in ems.
-const BAND: f32 = 3.5;
+/// Height of the readout at the top, in ems; the pool's blobs hang below it.
+const READOUT: f32 = 3.5;
+/// The pool's least distance to the screen's sides, in ems, and how far apart
+/// its blobs sit × their size. Eleven, the pool from 2k to 512k, fit one row on
+/// a phone 360 px wide.
+const POOL_MARGIN: f32 = 0.5;
+const POOL_PITCH: f32 = 1.12;
 const SAVE_KEY: &str = "blob-game";
 /// The saved game's colour draw (`look::draw_group_colours`).
 const COLOURS_KEY: &str = "blob-colours";
@@ -55,6 +60,8 @@ struct BlobApp {
     /// The seed of this game's colour draw.
     colours: u64,
     menu: Menu,
+    /// Height of the whole band in ems, easing as the pool gains or loses a row.
+    band: f32,
     /// The highest score reached on this device.
     best: BigUint,
     /// Whether the game is saved as it goes; off for headless snapshots.
@@ -122,6 +129,7 @@ impl BlobApp {
             fx: Rng::new(seed ^ 0x5eed),
             colours: 0,
             menu: Menu::new(Anchor::TOP, Vec2::new(0.0, 1.75)),
+            band: 0.0,
             best: BigUint::ZERO,
             persist: false,
             saved: 0.0,
@@ -212,7 +220,7 @@ impl BlobApp {
     /// band, with a little room to spare.
     fn fit(&self, screen: &Screen, centre: Vec2) -> View {
         let c = &self.tuner.current;
-        let top = screen.em(BAND);
+        let top = screen.em(self.band);
         let area = screen.size - Vec2::new(0.0, top + screen.em(0.5));
         View::fit_area(Vec2::splat(2.0 * (c.ring + c.radius * 1.4)), centre, Vec2::new(0.0, top), area)
     }
@@ -327,6 +335,14 @@ impl App for BlobApp {
         let a = f.alpha;
         let screen = f.screen();
         let centre = self.prev_centre.lerp(self.game.field.centre, a);
+        let pool = self.game.pool();
+        let pitch = c.pool_size * POOL_PITCH;
+        let rows =
+            look::pool_rows(pool.len(), screen.size.x / screen.em - 2.0 * POOL_MARGIN + pitch - c.pool_size, pitch);
+        let band = READOUT + rows.len() as f32 * pitch;
+        // The first frame has nothing to ease from.
+        let ease = if self.band > 0.0 { 1.0 - (-6.0 * f.dt).exp() } else { 1.0 };
+        self.band += (band - self.band) * ease;
         self.view = self.fit(&screen, centre);
         s.clear = rgb(BG);
         s.view = self.view;
@@ -352,7 +368,7 @@ impl App for BlobApp {
         // Glimmer marks the peak once it's out of the launcher's reach, so it
         // means something: at the start the peak is still in the pool.
         let peak = self.game.peak();
-        let peak = self.game.pool().last().is_some_and(|&top| peak > top).then_some(peak);
+        let peak = pool.last().is_some_and(|&top| peak > top).then_some(peak);
 
         // Under the blobs: splash rings and the nova's shockwave.
         for (flash, t) in &self.flashes {
@@ -464,14 +480,12 @@ impl App for BlobApp {
         let line = if g.combo > 1 { format!("{score}  ×{}", g.combo) } else { score };
         let size = screen.em(1.4);
         s.text(left(s, size, &line, 1.4), size, &line, rgb(TEXT));
-        let pool = g.pool();
-        let (low, high) = (pool[0], pool[pool.len() - 1]);
-        let hint = format!("POOL {} – {}", abbreviate(low), abbreviate(high));
+        let top = screen.at(Anchor::TOP, Vec2::new(0.0, screen.em(READOUT)));
+        look::draw_pool(s, &c, &pool, &rows, top, screen.em(c.pool_size * 0.5), screen.em(pitch));
         let size = screen.em(0.7);
-        s.text(left(s, size, &hint, 2.75), size, &hint, rgb(DIM));
         if self.best > BigUint::ZERO {
             let best = format!("BEST {}", abbreviate_past(&self.best, SCORE_DIGITS));
-            s.text(left(s, size, &best, 3.75), size, &best, rgb(DIM));
+            s.text(left(s, size, &best, 2.75), size, &best, rgb(DIM));
         }
         if let Some(&(g, v)) = g.queue.get(1) {
             let next = screen.at(Anchor::TOP_RIGHT, Vec2::new(-screen.em(2.0), screen.em(1.75)));
@@ -569,6 +583,24 @@ fn main() {
             let times = [0.02, 0.15, 0.32, 0.6, 1.1];
             engine::headless::snapshot_strip(&mut app, 520, 600, &times, path.as_ref());
             println!("wrote {path}");
+            return;
+        }
+        if let Some(i) = args.iter().position(|a| a == "--snapshot-pool") {
+            // The pool in the band at the opening, before the floor rises, and
+            // late: one file each, `<file>-<log2 of the peak>.png`.
+            let path = std::path::PathBuf::from(args.get(i + 1).map_or("pool.png", String::as_str));
+            let size = args.iter().position(|a| a == "--size").and_then(|i| args.get(i + 1)?.split_once('x'));
+            let size = size.and_then(|(w, h)| Some((w.parse().ok()?, h.parse().ok()?)));
+            let (w, h) = size.unwrap_or((390, 760));
+            for exp in [3, 9, 12, 23, 40] {
+                let mut app = BlobApp::new(Tuner::unsaved(), 7);
+                app.best = 123_456u32.into();
+                app.game.field.add(0, Value::pow2(exp), Vec2::new(30.0, 40.0));
+                app.game.record = app.game.record.max(exp);
+                let name = format!("{}-{exp}.png", path.file_stem().unwrap_or_default().to_string_lossy());
+                engine::headless::snapshot_strip(&mut app, w, h, &[0.5], &path.with_file_name(&name));
+                println!("wrote {name}");
+            }
             return;
         }
         if let Some(i) = args.iter().position(|a| a == "--snapshot-digits") {
