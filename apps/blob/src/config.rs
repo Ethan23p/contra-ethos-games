@@ -107,6 +107,24 @@ pub struct Config {
     /// The seconds left over the field: from when (0 is off), and opacity.
     pub warn_from: i32,
     pub warn_count: f32,
+    /// Nova flair, all off as shipped: how long the game freezes on one, how
+    /// far everything else dims, the rays' opacity, how many glints it throws
+    /// and how far the field shakes, in ems.
+    pub nova_freeze: f32,
+    pub nova_dim: f32,
+    pub nova_rays: f32,
+    pub nova_sparks: i32,
+    pub nova_shake: f32,
+    /// Exclusion flair, all off as shipped: the freeze, dim and shake as for a
+    /// nova, a flash on each blob leaving, a stroke crossing it out, shards of
+    /// its own colour, and a line naming the value that left the pool.
+    pub exclude_freeze: f32,
+    pub exclude_dim: f32,
+    pub exclude_flash: f32,
+    pub exclude_strike: f32,
+    pub exclude_shards: i32,
+    pub exclude_shake: f32,
+    pub exclude_label: bool,
 }
 
 /// Pairs rest at 2^(1/6) σ.
@@ -223,6 +241,18 @@ impl Config {
             warn_edge_width: 5.0,
             warn_from: 3,
             warn_count: 0.45,
+            nova_freeze: 0.0,
+            nova_dim: 0.0,
+            nova_rays: 0.0,
+            nova_sparks: 0,
+            nova_shake: 0.0,
+            exclude_freeze: 0.0,
+            exclude_dim: 0.0,
+            exclude_flash: 0.0,
+            exclude_strike: 0.0,
+            exclude_shards: 0,
+            exclude_shake: 0.0,
+            exclude_label: false,
             ceiling: r.ceiling as i32,
             exclude: r.exclude,
             grace_at: r.grace_at as i32,
@@ -238,6 +268,26 @@ impl Config {
             nova_bonus: r.nova_bonus as i32,
             nova_blobs: r.nova_blobs as i32,
             grace: r.grace,
+        }
+    }
+
+    /// The shipped game with every feature still being tried switched on. New
+    /// features ship off and are turned on here until Ethan calls them done.
+    pub fn in_dev() -> Self {
+        Self {
+            nova_freeze: 0.45,
+            nova_dim: 0.6,
+            nova_rays: 0.55,
+            nova_sparks: 26,
+            nova_shake: 0.5,
+            exclude_freeze: 0.3,
+            exclude_dim: 0.45,
+            exclude_flash: 0.8,
+            exclude_strike: 0.9,
+            exclude_shards: 9,
+            exclude_shake: 0.2,
+            exclude_label: true,
+            ..Self::default()
         }
     }
 
@@ -415,10 +465,25 @@ impl Tunable for Config {
             .float("warn_edge_width", "Screen edge reach", "em", 0.5..=30.0, 0.25, |c| &mut c.warn_edge_width)
             .int("warn_from", "Count down from", "s", 0..=20, |c| &mut c.warn_from)
             .float("warn_count", "Countdown opacity", "", 0.0..=1.0, 0.01, |c| &mut c.warn_count);
+        s.group("Nova flair")
+            .float("nova_freeze", "Freeze frame", "s", 0.0..=3.0, 0.01, |c| &mut c.nova_freeze)
+            .float("nova_dim", "Dim everything else", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_dim)
+            .float("nova_rays", "Rays", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_rays)
+            .int("nova_sparks", "Glints thrown", "", 0..=200, |c| &mut c.nova_sparks)
+            .float("nova_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.nova_shake);
+        s.group("Exclusion flair")
+            .float("exclude_freeze", "Freeze frame", "s", 0.0..=3.0, 0.01, |c| &mut c.exclude_freeze)
+            .float("exclude_dim", "Dim everything else", "opacity", 0.0..=1.0, 0.01, |c| &mut c.exclude_dim)
+            .float("exclude_flash", "Flash", "opacity", 0.0..=1.0, 0.01, |c| &mut c.exclude_flash)
+            .float("exclude_strike", "Cross-out stroke", "opacity", 0.0..=1.0, 0.01, |c| &mut c.exclude_strike)
+            .int("exclude_shards", "Shards per blob", "", 0..=60, |c| &mut c.exclude_shards)
+            .float("exclude_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.exclude_shake)
+            .toggle("exclude_label", "Name the value that left", |c| &mut c.exclude_label);
     }
 
     fn presets() -> Vec<(&'static str, Self)> {
         vec![
+            ("In-dev", Self::in_dev()),
             ("Standard", Self::from_physics(Physics::default())),
             // Tuned for the spec's launch, where a launched blob feels the same
             // fluid as the clump: lighter damping so it visibly travels (about

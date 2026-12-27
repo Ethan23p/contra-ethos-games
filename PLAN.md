@@ -93,6 +93,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [x] Pool difficulty schedule (2026-12-07): growth (every value from 2), grace from 4096 (the floor rises, the pool holds at 11 values), slip from 512k (one more value every 4th doubling), a new group at 16M; grace → slip → group repeats as eras of 12 doublings up to 6 groups (`Rules::width`, `Rules::groups`, on `Game::record`). Replaces the random levers. `cargo run -p blob --example pool` prints the pool per peak.
 - [x] The pool as blobs (2026-12-27): one grey blob per value in the pool, in centred rows under the score, replacing the "POOL low – high" text (`look::draw_pool`; config group "Pool display" sets their size and opacity).
 - [x] Nova cooldowns (2026-12-09): each nova seed sits out merging for its own random time, up to `Rules::nova_cooldown` (3 s, then 1 s from 2026-12-13), so big seeds merge in steps (`Blob::cooldown`; config "Nova seeds wait up to"). Nova seeds per group now go to 100.
+- [x] Nova and exclusion flair (2026-12-27), off as shipped and on in the "In-dev" profile (`Config::in_dev`): a freeze frame for each, the field dimming, rays, glints and a shake for a nova; a flash, a cross-out stroke, shards, a shake and "2 OUT" for an exclusion. Launches made during a freeze are held and leave when it ends.
 
 ### 4. Publish
 - [x] Release builds: a 1.25 MB gzipped budget per game that fails the deploy (`web/build.sh`), a loading screen, and a message when WebGPU isn't available or finds no adapter.
@@ -134,6 +135,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 - [ ] Phase 5 design pass, when Ethan calls it.
 - [ ] Ethan's phone pass on the pool schedule, and on a nova of 40 seeds with cooldowns (he'll judge whether piling up needs more).
 - [ ] Ethan's phone pass on the digit padding and largest size. (Settled 2026-12-06: light shadows on dark digits stay at 80%, letter suffixes after T, the score abbreviates past 9 digits.)
+- [ ] Ethan's phone pass on the nova and exclusion flair (Blob's "In-dev" profile), and which values ship.
 
 ## Open decisions
 
@@ -223,4 +225,6 @@ None right now.
 | 2026-12-25 | The config panel can show charts: a schema declares one (`Schema::chart`), the game fills it in (`Tuner::set_chart`), and it pins like any card. Dice's first is "Pull odds": each value's exact share of the next piece's dice, marked with its share if the board's mix didn't count, and the cluster sizes. | Ethan wanted to see the distribution while tuning. The odds are worked out exactly from the same draw the spawns use, and a test checks them against dealt clusters, so the chart can't drift from the game. |
 | 2026-12-27 | Dice defaults from Ethan's play: value ratio 90 → 50%, board match 0 → 35%, average cluster size 1.85 → 1.7, size variety 100 → 74% (sizes 44 / 41 / 14). | Low values stay the common ones, and the board's share of the odds is what lifts pulls as the game climbs. This is the shape Ethan described from the start: mostly low, some suited to the board. |
 | 2026-12-27 | Blob's pool shows as one grey blob per value, 1.75 em across, in as few centred rows as fit; the band eases taller when a row is added. Grey is a mix of background and text, not a palette hue. | Ethan wanted the pool shown rather than described, in neutral blobs. Any hue can belong to a group. Eleven values, the pool from 2k to 512k, fit one row on a 360 px phone. |
+| 2026-12-27 | Features still being tried ship switched off and are switched on in a built-in "In-dev" profile. | Blob Merge has players now, so what they see changes only when Ethan says so. |
+| 2026-12-27 | A freeze frame stops the game's clock in the app, not in `crates/blob`, and holds launches made meanwhile. | It's presentation, so the rules stay the same with it on or off, and rapid-fire launching loses nothing. |
 | 2026-12-27 | Each game has a version, x.y.z, starting at 1.0.0: x when Ethan calls a new iteration, y for what players notice as new, z for revisions. It lives in the top line of `apps/<game>/VERSIONS.md`, one line per change, and shows in the menu. | Ethan asked for version numbers with a light touch. Several pull requests are often open at once: two that take the same number both edit the top of the file, so they conflict instead of quietly sharing it, and a test checks the sequence. |
