@@ -155,7 +155,7 @@ impl BlobApp {
             next_held: 0.0,
             fx: Rng::new(seed ^ 0x5eed),
             colours: 0,
-            menu: Menu::new(Anchor::TOP, Vec2::new(0.0, 1.75)),
+            menu: Menu::new(Anchor::TOP, Vec2::new(0.0, 1.75), engine::version::current(VERSIONS)),
             best: BigUint::ZERO,
             persist: false,
             saved: 0.0,
@@ -683,6 +683,9 @@ impl App for BlobApp {
     }
 }
 
+/// The game's versions, newest first.
+const VERSIONS: &str = include_str!("../VERSIONS.md");
+
 /// The values `--snapshot-digits` shows, as doublings: dark and light digits,
 /// the last value written out, the first abbreviated ones, and one past 2^64.
 #[cfg(not(target_arch = "wasm32"))]
@@ -809,6 +812,14 @@ fn main() {
             }
             return;
         }
+        if let Some(i) = args.iter().position(|a| a == "--snapshot-menu") {
+            let path = args.get(i + 1).map_or("menu.png", String::as_str).to_string();
+            let mut app = BlobApp::new(Tuner::unsaved(), 7);
+            app.menu.open = true;
+            engine::headless::snapshot_strip(&mut app, 375, 812, &[0.5], path.as_ref());
+            println!("wrote {path}");
+            return;
+        }
         if let Some(i) = args.iter().position(|a| a == "--snapshot-warn") {
             // No well, so two strays sit outside the rim and run down the grace.
             let path = args.get(i + 1).map_or("warn.png", String::as_str).to_string();
@@ -860,6 +871,11 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn versions_step_one_at_a_time() {
+        assert_eq!(engine::version::check(VERSIONS), Ok(()));
+    }
 
     /// Launches at the centre until the score rises past where it was.
     fn play_until_scoring(app: &mut BlobApp) {
