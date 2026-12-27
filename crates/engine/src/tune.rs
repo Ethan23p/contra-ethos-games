@@ -295,6 +295,8 @@ pub struct Tuner<C: Tunable> {
     unsettled: bool,
     /// The button that just did its job, and when, so it can say so.
     flash: Option<(&'static str, f64)>,
+    /// What fields read before [`Tuner::switch`] turned them off.
+    switched: Vec<(&'static str, f64)>,
 }
 
 impl<C: Tunable> Default for Tuner<C> {
@@ -346,6 +348,7 @@ impl<C: Tunable> Tuner<C> {
             persist: false,
             unsettled: false,
             flash: None,
+            switched: Vec::new(),
         }
     }
 
@@ -362,6 +365,51 @@ impl<C: Tunable> Tuner<C> {
             self.pinned[i] = true;
         } else if let Some(c) = self.charts.iter_mut().find(|c| c.id == id) {
             c.pinned = true;
+        }
+    }
+
+    fn index(&self, id: &str) -> usize {
+        self.fields.iter().position(|f| f.id == id).unwrap_or_else(|| panic!("no field {id}"))
+    }
+
+    /// What the panel calls the field `id`.
+    pub fn label(&self, id: &str) -> &'static str {
+        self.fields[self.index(id)].label
+    }
+
+    /// Whether the field `id` is on, or for a number, anything but 0.
+    pub fn is_on(&mut self, id: &str) -> bool {
+        let i = self.index(id);
+        self.fields[i].get(&mut self.current) != 0.0
+    }
+
+    /// Turns fields on or off as a hand on their cards would, for a game's own
+    /// toggles. A number goes to 0, and comes back to what it was; if it
+    /// wasn't on before, to the selected profile's value, or else `spare`'s.
+    pub fn switch(&mut self, ids: &[&str], on: bool, spare: &C) {
+        let mut spare = spare.clone();
+        let mut changed = false;
+        for id in ids {
+            let i = self.index(id);
+            let field = &self.fields[i];
+            let was = field.get(&mut self.current);
+            if (was != 0.0) == on {
+                continue;
+            }
+            let to = if on {
+                let before = self.switched.iter().find(|(id, _)| *id == field.id).map_or(0.0, |(_, v)| *v);
+                let theirs = field.get(&mut self.profiles[self.selected].values);
+                [before, theirs, field.get(&mut spare)].into_iter().find(|v| *v != 0.0).unwrap_or(0.0)
+            } else {
+                self.switched.retain(|(id, _)| *id != field.id);
+                self.switched.push((field.id, was));
+                0.0
+            };
+            field.set(&mut self.current, to);
+            changed = true;
+        }
+        if changed {
+            self.edited();
         }
     }
 
@@ -423,6 +471,7 @@ impl<C: Tunable> Tuner<C> {
     /// Applies `id = value` lines to current; unknown ids and bad lines are skipped.
     pub fn apply_text(&mut self, text: &str) {
         apply_values(&self.fields, &mut self.current, text);
+        self.switched.clear();
     }
 
     /// Pins, the device default, the refinement count and the saved profiles, as text.
@@ -594,6 +643,7 @@ impl<C: Tunable> Tuner<C> {
     fn load(&mut self, only_pinned: bool) {
         let from = &mut self.profiles[self.selected].values;
         Self::copy_values(&self.fields, &self.pinned, from, &mut self.current, only_pinned);
+        self.switched.clear();
         self.unsettled = true;
     }
 
@@ -1438,6 +1488,34 @@ mod tests {
         assert_eq!(t.profiles[0].values, Config::default());
         assert!(!t.store_text().contains("[profile"), "nothing was saved");
         assert_eq!(reload(&mut t, "b", false).refinements, 2, "the count is kept anyway");
+    }
+
+    #[test]
+    fn switching_off_and_on_brings_a_value_back() {
+        let spare = Config { gravity: true, ..Config::default() };
+        let mut t = Tuner::<Config>::unsaved();
+        edit(&mut t, 4.0);
+        t.switch(&["speed"], false, &spare);
+        assert!(!t.is_on("speed"));
+        t.switch(&["speed", "gravity"], true, &spare);
+        assert_eq!((t.current.speed, t.current.gravity), (4.0, true), "what it was, and the spare's");
+        t.switch(&["speed"], false, &spare);
+        t.load(false);
+        t.current.speed = 0.0;
+        t.switch(&["speed"], true, &spare);
+        assert_eq!(t.current.speed, Config::default().speed, "a loaded profile's own value, not one from before");
+    }
+
+    #[test]
+    fn switching_is_an_edit_only_if_it_changes_something() {
+        let mut t = Tuner::<Config>::unsaved();
+        t.switch(&["speed"], true, &Config::default());
+        assert_eq!(name(&t), "Shipped");
+        t.switch(&["speed"], false, &Config::default());
+        assert_eq!(name(&t), "refinements 1");
+        t.keep(false);
+        let i = t.find("refinements 1").unwrap();
+        assert_eq!(t.profiles[i].values.speed, 0.0, "a saved profile holds it");
     }
 
     #[test]

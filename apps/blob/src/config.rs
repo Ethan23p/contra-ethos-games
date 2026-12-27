@@ -94,6 +94,9 @@ pub struct Config {
     pub sparkles: i32,
     pub glint_rate: f32,
     pub wobble: f32,
+    /// Opacity of a merge's splash ring, and of the points rising from it.
+    pub merge_ring: f32,
+    pub merge_points: f32,
     /// The pool's blobs under the score: their diameter in ems, and opacity
     /// (0 hides them and gives their room back).
     pub pool_size: f32,
@@ -124,6 +127,8 @@ pub struct Config {
     /// was, and the shockwave.
     pub nova_flash: f32,
     pub nova_wave: f32,
+    pub nova_drops: i32,
+    pub nova_name: f32,
     pub nova_sparks: i32,
     pub nova_shake: f32,
     /// Exclusion flair, all off as shipped: the freeze, dim and shake as for a
@@ -136,10 +141,10 @@ pub struct Config {
     pub exclude_shards: i32,
     pub exclude_shake: f32,
     pub exclude_label: bool,
-    /// The implementation zoo: how long each card plays before it restarts, how
-    /// fast, and how narrow a card may get before a row holds one fewer.
-    /// Each card with only its own effect on, rather than all that are on.
-    pub zoo_alone: bool,
+    /// The droplets every blob leaving has, on as shipped.
+    pub exclude_drops: i32,
+    /// The implementation zoo: how long each section plays before it restarts,
+    /// how fast, and how narrow one may get before a row holds one fewer.
     pub zoo_loop: f32,
     pub zoo_speed: f32,
     pub zoo_card: f32,
@@ -249,6 +254,8 @@ impl Config {
             sparkles: 3,
             glint_rate: 0.6,
             wobble: 0.22,
+            merge_ring: 0.35,
+            merge_points: 1.0,
             pool_size: 1.75,
             pool_opacity: 1.0,
             warn_after: 1.0,
@@ -265,6 +272,8 @@ impl Config {
             nova_glow: 0.0,
             nova_flash: 0.8,
             nova_wave: 0.7,
+            nova_drops: 22,
+            nova_name: 1.0,
             nova_sparks: 0,
             nova_shake: 0.0,
             exclude_freeze: 0.0,
@@ -274,10 +283,10 @@ impl Config {
             exclude_shards: 0,
             exclude_shake: 0.0,
             exclude_label: false,
-            zoo_alone: false,
+            exclude_drops: 5,
             zoo_loop: 8.0,
             zoo_speed: 1.0,
-            zoo_card: 10.0,
+            zoo_card: 19.0,
             ceiling: r.ceiling as i32,
             exclude: r.exclude,
             grace_at: r.grace_at as i32,
@@ -453,7 +462,9 @@ impl Tunable for Config {
             .float("drawn", "Drawn size", "× radius", 0.5..=1.5, 0.01, |c| &mut c.drawn)
             .float("blend", "Goo blend", "× radius", 0.0..=2.0, 0.01, |c| &mut c.blend)
             .float("link_width", "Bond tether width", "× radius", 0.0..=1.0, 0.01, |c| &mut c.link_width)
-            .float("wobble", "Merge pop wobble", "× size", 0.0..=1.0, 0.01, |c| &mut c.wobble);
+            .float("wobble", "Merge pop wobble", "× size", 0.0..=1.0, 0.01, |c| &mut c.wobble)
+            .float("merge_ring", "Merge splash ring", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_ring)
+            .float("merge_points", "Points scored", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_points);
         s.group("Pool display").float("pool_size", "Size", "em", 0.5..=6.0, 0.05, |c| &mut c.pool_size).float(
             "pool_opacity",
             "Opacity",
@@ -470,11 +481,11 @@ impl Tunable for Config {
         s.group("Digits")
             .float("digit_padding", "Padding", "× radius", -0.3..=0.9, 0.01, |c| &mut c.digit_padding)
             .float("digit_max", "Largest size", "× radius", 0.1..=3.0, 0.01, |c| &mut c.digit_max)
-            .float("digit_outline", "Outline opacity", "", 0.0..=1.0, 0.01, |c| &mut c.digit_outline)
+            .float("digit_outline", "Outline", "opacity", 0.0..=1.0, 0.01, |c| &mut c.digit_outline)
             .float("digit_outline_width", "Outline width", "× digit", 0.0..=0.12, 0.005, |c| {
                 &mut c.digit_outline_width
             })
-            .float("digit_shadow", "Shadow opacity", "", 0.0..=1.0, 0.01, |c| &mut c.digit_shadow)
+            .float("digit_shadow", "Shadow", "opacity", 0.0..=1.0, 0.01, |c| &mut c.digit_shadow)
             .float("digit_shadow_x", "Shadow shift right", "× digit", -0.4..=0.4, 0.005, |c| &mut c.digit_shadow_x)
             .float("digit_shadow_y", "Shadow shift down", "× digit", -0.4..=0.4, 0.005, |c| &mut c.digit_shadow_y);
         s.group("Glimmer (peak blobs)")
@@ -485,19 +496,21 @@ impl Tunable for Config {
             .float("glint_rate", "Glint frequency", "per s", 0.05..=8.0, 0.05, |c| &mut c.glint_rate);
         s.group("Overflow warning")
             .float("warn_after", "Warning starts after", "s", 0.0..=20.0, 0.05, |c| &mut c.warn_after)
-            .float("warn_ring", "Closing ring opacity", "", 0.0..=1.0, 0.01, |c| &mut c.warn_ring)
+            .float("warn_ring", "Closing ring", "opacity", 0.0..=1.0, 0.01, |c| &mut c.warn_ring)
             .float("warn_ring_size", "Ring starts at", "× blob", 1.0..=8.0, 0.05, |c| &mut c.warn_ring_size)
             .float("warn_ring_width", "Ring width", "× blob", 0.01..=0.6, 0.01, |c| &mut c.warn_ring_width)
-            .float("warn_edge", "Screen edge opacity", "", 0.0..=1.0, 0.01, |c| &mut c.warn_edge)
+            .float("warn_edge", "Screen edge glow", "opacity", 0.0..=1.0, 0.01, |c| &mut c.warn_edge)
             .float("warn_edge_width", "Screen edge reach", "em", 0.5..=30.0, 0.25, |c| &mut c.warn_edge_width)
             .int("warn_from", "Count down from", "s", 0..=20, |c| &mut c.warn_from)
-            .float("warn_count", "Countdown opacity", "", 0.0..=1.0, 0.01, |c| &mut c.warn_count);
+            .float("warn_count", "Countdown", "opacity", 0.0..=1.0, 0.01, |c| &mut c.warn_count);
         s.group("Nova flair")
             .float("nova_freeze", "Freeze frame", "s", 0.0..=3.0, 0.01, |c| &mut c.nova_freeze)
             .float("nova_dim", "Dim everything else", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_dim)
             .float("nova_glow", "Glow while frozen", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_glow)
             .float("nova_flash", "Burst flash", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_flash)
             .float("nova_wave", "Shockwave", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_wave)
+            .int("nova_drops", "Droplets", "", 0..=200, |c| &mut c.nova_drops)
+            .float("nova_name", "Name and bonus", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_name)
             .float("nova_rays", "Rays", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_rays)
             .int("nova_sparks", "Glints thrown", "", 0..=200, |c| &mut c.nova_sparks)
             .float("nova_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.nova_shake);
@@ -506,14 +519,14 @@ impl Tunable for Config {
             .float("exclude_dim", "Dim everything else", "opacity", 0.0..=1.0, 0.01, |c| &mut c.exclude_dim)
             .float("exclude_flash", "Flash", "opacity", 0.0..=1.0, 0.01, |c| &mut c.exclude_flash)
             .float("exclude_strike", "Cross-out stroke", "opacity", 0.0..=1.0, 0.01, |c| &mut c.exclude_strike)
+            .int("exclude_drops", "Droplets per blob", "", 0..=60, |c| &mut c.exclude_drops)
             .int("exclude_shards", "Shards per blob", "", 0..=60, |c| &mut c.exclude_shards)
             .float("exclude_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.exclude_shake)
             .toggle("exclude_label", "Name the value that left", |c| &mut c.exclude_label);
         s.group("Implementation zoo")
-            .toggle("zoo_alone", "Each effect alone", |c| &mut c.zoo_alone)
             .float("zoo_loop", "Restart every", "s", 0.5..=60.0, 0.5, |c| &mut c.zoo_loop)
             .float("zoo_speed", "Speed", "×", 0.02..=8.0, 0.01, |c| &mut c.zoo_speed)
-            .float("zoo_card", "Card width at least", "em", 5.0..=60.0, 0.5, |c| &mut c.zoo_card);
+            .float("zoo_card", "Section width at least", "em", 5.0..=60.0, 0.5, |c| &mut c.zoo_card);
     }
 
     fn presets() -> Vec<(&'static str, Self)> {

@@ -2,6 +2,7 @@
 
 Newest first; the top line is the version the game shows. How the numbers work is in CLAUDE.md, under Versions.
 
+- 1.1.3 (2026-12-27): The implementation zoo has one section per animation, with a toggle for each effect; the toggles are the config panel's own values, so profiles keep them.
 - 1.1.2 (2026-12-27): A page of every effect, playing on a loop with your current settings, behind Dev mode: pick Implementation zoo on the config panel's View card.
 - 1.1.1 (2026-12-27): The nova's glow, flash and shockwave each have an opacity in the config panel.
 - 1.1.0 (2026-12-27): The values in the pool show as a row of blobs instead of text.

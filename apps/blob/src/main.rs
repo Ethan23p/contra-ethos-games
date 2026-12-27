@@ -187,7 +187,7 @@ impl App for BlobApp {
             }
         }
         if let Some(zoo) = &mut self.zoo {
-            zoo.input(input);
+            zoo.input(input, frame.screen().em, &mut self.tuner);
             return;
         }
         if let Input::Pointer(p) = input {
@@ -242,7 +242,7 @@ impl App for BlobApp {
         let screen = f.screen();
         s.clear = rgb(BG);
         if let Some(zoo) = &mut self.zoo {
-            zoo.frame(f, &c, s);
+            zoo.frame(f, &mut self.tuner, s);
             self.menu.draw(s, screen);
             return;
         }

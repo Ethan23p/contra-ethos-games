@@ -1,4 +1,4 @@
-//! What each card shows: its starting conditions, and the effects it's about.
+//! What each section shows: its starting conditions, and the effects it's made of.
 
 use blob::{Field, Game, Value};
 use engine::glam::Vec2;
@@ -7,14 +7,16 @@ use crate::config::Config;
 use crate::look::Birth;
 use crate::stage::Stage;
 
+/// One section of the page: an animation, and the effects it's made of.
 pub struct Exhibit {
     pub name: &'static str,
     /// One short line under the name.
     pub note: &'static str,
-    /// How far from the centre the card shows.
+    /// How far from the centre the field shows.
     reach: Reach,
-    shows: Shows,
-    /// What else about the config the card needs.
+    /// The config's own fields that turn its effects on, by id.
+    pub toggles: &'static [&'static str],
+    /// What else about the config it needs, for its moment to happen.
     tweak: fn(&mut Config),
     /// The field it starts from.
     start: fn(&Config) -> Stage,
@@ -31,79 +33,11 @@ enum Reach {
     Ring,
 }
 
-/// Which of the [`DIALS`] a card is about.
-enum Shows {
-    /// The first is what the card is about; the rest are what it needs to show.
-    /// If the first is off in the current config, any of them that's off runs as
-    /// in the In-dev profile.
-    One(&'static [&'static str]),
-    /// Everything together, as the current config has it, or the In-dev
-    /// profile if all of it is off.
-    All(&'static [&'static str]),
-}
-
-/// A setting that turns an effect on. With "Each effect alone" switched on, a
-/// card runs with every one off except the ones it shows.
-struct Dial {
-    id: &'static str,
-    off: fn(&Config) -> bool,
-    turn_off: fn(&mut Config),
-    copy: fn(&Config, &mut Config),
-}
-
-macro_rules! dials {
-    ($($id:ident)*) => {
-        &[$(Dial {
-            id: stringify!($id),
-            off: |c| c.$id == Default::default(),
-            turn_off: |c| c.$id = Default::default(),
-            copy: |from, to| to.$id = from.$id,
-        }),*]
-    };
-}
-
-/// Effects that are on as shipped, and part of what they belong to: a card runs
-/// with these as they're set, even with each effect alone.
-const BASE: &[Dial] = dials! { show_bonds nova_flash nova_wave };
-
-const DIALS: &[Dial] = dials! {
-    glimmer warn_ring warn_edge warn_count
-    nova_freeze nova_dim nova_rays nova_glow nova_sparks nova_shake
-    exclude_freeze exclude_dim exclude_flash exclude_strike exclude_shards exclude_shake exclude_label
-};
-
-const NOVA: Shows = Shows::All(&["nova_freeze", "nova_dim", "nova_rays", "nova_glow", "nova_sparks", "nova_shake"]);
-const EXCLUSION: Shows = Shows::All(&[
-    "exclude_freeze",
-    "exclude_dim",
-    "exclude_flash",
-    "exclude_strike",
-    "exclude_shards",
-    "exclude_shake",
-    "exclude_label",
-]);
-const WARNING: Shows = Shows::All(&["warn_ring", "warn_edge", "warn_count"]);
-const PLAIN: Shows = Shows::One(&[]);
-
 impl Exhibit {
-    /// The card's config: exactly the current one, every other effect included,
-    /// except that what the card is about is borrowed from the In-dev profile
-    /// while it's off.
+    /// The section's config: exactly the current one, but for the few rules
+    /// that make its moment happen.
     pub fn config(&self, current: &Config) -> Config {
         let mut c = current.clone();
-        let spare = Config::in_dev();
-        // Alone, an effect also gets the freeze it needs to show at all.
-        let borrow = self.off_in_play(current) || (c.zoo_alone && matches!(self.shows, Shows::One(_)));
-        for d in BASE.iter().chain(DIALS).filter(|d| self.shows(d.id)) {
-            if borrow && (d.off)(current) {
-                (d.copy)(&spare, &mut c);
-            }
-        }
-        if c.zoo_alone {
-            for d in DIALS.iter().filter(|d| !self.shows(d.id)) {
-                (d.turn_off)(&mut c);
-            }
-        }
         (self.tweak)(&mut c);
         c
     }
@@ -112,21 +46,7 @@ impl Exhibit {
         (self.start)(&self.config(current))
     }
 
-    pub fn shows(&self, id: &str) -> bool {
-        let (Shows::One(ids) | Shows::All(ids)) = &self.shows;
-        ids.contains(&id)
-    }
-
-    /// Whether the current config leaves out what the card is about.
-    pub fn off_in_play(&self, current: &Config) -> bool {
-        let off = |id: &&str| BASE.iter().chain(DIALS).any(|d| d.id == *id && (d.off)(current));
-        match &self.shows {
-            Shows::One(ids) => ids.first().is_some_and(off),
-            Shows::All(ids) => ids.iter().all(off),
-        }
-    }
-
-    /// How far from the centre the card shows, in the field's units.
+    /// How far from the centre the field shows, in the field's units.
     pub fn reach(&self, c: &Config) -> f32 {
         match self.reach {
             Reach::Pairs(n) => n * pair(c),
@@ -179,19 +99,21 @@ fn beat(from: f32, to: f32, first: f32, every: f32) -> bool {
     to > first && ((to - first) / every).ceil() > ((from - first) / every).ceil().max(0.0)
 }
 
+/// Two pairs, then five at once.
 fn merges(c: &Config) -> Stage {
     field(
         c,
-        4,
+        3,
         &[
             (0, 3, -0.5, -0.87, 0.9),
             (0, 3, 0.5, -0.87, 0.9),
             (1, 2, -1.0, 0.0, 2.7),
             (1, 2, 0.0, 0.0, 2.7),
-            (2, 4, 1.0, 0.0, 4.5),
-            (2, 4, 0.5, 0.87, 4.5),
-            (3, 1, -0.5, 0.87, 6.3),
-            (3, 1, 0.0, 1.73, 6.3),
+            (2, 1, 1.0, 0.0, 4.8),
+            (2, 1, 0.5, 0.87, 4.8),
+            (2, 1, 1.5, 0.87, 4.8),
+            (2, 1, 0.0, 1.73, 4.8),
+            (2, 1, 1.0, 1.73, 4.8),
         ],
     )
 }
@@ -217,24 +139,6 @@ fn stir(s: &mut Stage, _: &Config, from: f32, to: f32) {
             b.vel += (out + 0.4 * out.perp()) * (170.0 + 25.0 * k as f32);
         }
     }
-}
-
-fn big_merge(c: &Config) -> Stage {
-    field(
-        c,
-        3,
-        &[
-            (0, 1, 0.0, 0.0, 1.0),
-            (0, 1, 1.0, 0.0, 1.0),
-            (0, 1, -1.0, 0.0, 1.0),
-            (0, 1, 0.5, 0.87, 1.0),
-            (0, 1, -0.5, -0.87, 1.0),
-            (1, 2, 0.5, -0.87, 4.5),
-            (1, 2, 1.5, -0.87, 4.5),
-            (1, 2, 1.0, -1.73, 4.5),
-            (2, 3, -0.5, 0.87, 0.0),
-        ],
-    )
 }
 
 fn chain(c: &Config) -> Stage {
@@ -301,6 +205,11 @@ fn third_ones(s: &mut Stage, c: &Config, from: f32, to: f32) {
     launches(s, c, from, to, &[(3.8, -0.49), (5.6, 2.54)]);
 }
 
+/// So a launch that merges a group down to one blob stays a launch.
+fn no_group_nova(c: &mut Config) {
+    c.group_nova = false;
+}
+
 fn clump(c: &Config) -> Stage {
     let mut s = field(
         c,
@@ -361,21 +270,6 @@ fn double(s: &mut Stage, _: &Config, from: f32, to: f32) {
 
 fn lone_group(c: &mut Config) {
     c.group_nova = true;
-}
-
-/// The burst is part of every nova, so alone, these leave out its other half.
-fn only_wave(c: &mut Config) {
-    lone_group(c);
-    if c.zoo_alone {
-        c.nova_flash = 0.0;
-    }
-}
-
-fn only_flash(c: &mut Config) {
-    lone_group(c);
-    if c.zoo_alone {
-        c.nova_wave = 0.0;
-    }
 }
 
 /// Two of a group about to become its last blob, among a few of another.
@@ -453,107 +347,74 @@ const fn exhibit(
     name: &'static str,
     note: &'static str,
     reach: Reach,
-    shows: Shows,
+    toggles: &'static [&'static str],
     tweak: fn(&mut Config),
     start: fn(&Config) -> Stage,
     play: fn(&mut Stage, &Config, f32, f32),
 ) -> Exhibit {
-    Exhibit { name, note, reach, shows, tweak, start, play }
+    Exhibit { name, note, reach, toggles, tweak, start, play }
 }
 
-const fn a_nova(name: &'static str, note: &'static str, shows: Shows) -> Exhibit {
-    exhibit(name, note, Reach::Rim(1.3), shows, lone_group, nova, watch)
-}
+const MERGE: &[&str] = &["blend", "wobble", "merge_ring", "merge_points", "merge_push"];
+const NOVA: &[&str] = &[
+    "nova_freeze",
+    "nova_dim",
+    "nova_glow",
+    "nova_rays",
+    "nova_flash",
+    "nova_wave",
+    "nova_drops",
+    "nova_sparks",
+    "nova_name",
+    "nova_shake",
+];
+const EXCLUSION: &[&str] = &[
+    "exclude_freeze",
+    "exclude_dim",
+    "exclude_flash",
+    "exclude_strike",
+    "exclude_drops",
+    "exclude_shards",
+    "exclude_label",
+    "exclude_shake",
+];
+const DIGITS: &[&str] = &["ramp_overlay", "ramp_smooth", "digit_shadow", "digit_outline"];
 
-const fn an_exclusion(name: &'static str, note: &'static str, shows: Shows) -> Exhibit {
-    exhibit(name, note, Reach::Rim(1.35), shows, floor_rises, exclusion, watch)
-}
-
-const fn an_overflow(name: &'static str, note: &'static str, shows: Shows) -> Exhibit {
-    exhibit(name, note, Reach::Rim(1.7), shows, adrift, strays, watch)
-}
-
-/// Every card, by section, in the order the page shows them.
-pub const SECTIONS: &[(&str, &[Exhibit])] = &[
-    (
-        "Merging",
-        &[
-            exhibit("Merge", "Fuse, pop, splash, points", Reach::Pairs(2.6), PLAIN, as_is, merges, watch),
-            exhibit("Goo", "Identical blobs flow together", Reach::Pairs(3.0), PLAIN, as_is, goo, stir),
-            exhibit("Big merge", "Five at once, then three", Reach::Pairs(2.6), PLAIN, as_is, big_merge, watch),
-            exhibit("Chain", "The combo climbs", Reach::Pairs(2.4), PLAIN, as_is, chain, watch),
-            exhibit(
-                "Bonds",
-                "Tethers, when m is 3",
-                Reach::Rim(1.3),
-                Shows::One(&["show_bonds"]),
-                bonded,
-                bonds,
-                third_ones,
-            ),
-        ],
-    ),
-    (
-        "Blobs",
-        &[
-            exhibit("Launch", "The jolt lands before the merge", Reach::Ring, PLAIN, as_is, clump, volley),
-            exhibit("Seeds", "They grow in from the centre", Reach::Rim(1.3), PLAIN, as_is, seeds, watch),
-            exhibit("Glimmer", "On the peak", Reach::Pairs(1.5), Shows::One(&["glimmer"]), as_is, peak, watch),
-            exhibit("Values", "Each group's colours, doubling", Reach::Pairs(1.9), PLAIN, on_show, values, double),
-        ],
-    ),
-    (
-        "Nova",
-        &[
-            a_nova("Everything together", "All of the nova flair", NOVA),
-            a_nova("Burst", "Shockwave, droplets, new seeds", PLAIN),
-            a_nova("Freeze frame", "The moment before the burst", Shows::One(&["nova_freeze"])),
-            a_nova("Glow", "The last blob gathers light", Shows::One(&["nova_glow", "nova_freeze"])),
-            a_nova("Dim", "The rest of the field steps back", Shows::One(&["nova_dim", "nova_freeze"])),
-            a_nova("Rays", "They grow through the freeze", Shows::One(&["nova_rays", "nova_freeze"])),
-            exhibit(
-                "Shockwave",
-                "Out from the last blob",
-                Reach::Rim(1.3),
-                Shows::One(&["nova_wave"]),
-                only_wave,
-                nova,
-                watch,
-            ),
-            exhibit(
-                "Flash",
-                "Where the last blob was",
-                Reach::Rim(1.3),
-                Shows::One(&["nova_flash"]),
-                only_flash,
-                nova,
-                watch,
-            ),
-            a_nova("Glints", "Thrown by the burst", Shows::One(&["nova_sparks"])),
-            a_nova("Shake", "With the burst", Shows::One(&["nova_shake"])),
-        ],
-    ),
-    (
-        "Exclusion",
-        &[
-            an_exclusion("Everything together", "All of the exclusion flair", EXCLUSION),
-            an_exclusion("Leaving", "They grey out and deflate", PLAIN),
-            an_exclusion("Freeze frame", "On the blobs about to leave", Shows::One(&["exclude_freeze"])),
-            an_exclusion("Dim", "All but the ones leaving", Shows::One(&["exclude_dim", "exclude_freeze"])),
-            an_exclusion("Flash", "On each blob leaving", Shows::One(&["exclude_flash", "exclude_freeze"])),
-            an_exclusion("Cross-out", "A stroke through each", Shows::One(&["exclude_strike", "exclude_freeze"])),
-            an_exclusion("Shards", "In the blob's own colour", Shows::One(&["exclude_shards"])),
-            an_exclusion("Shake", "Once, however many leave", Shows::One(&["exclude_shake"])),
-            an_exclusion("Name", "The value that left the pool", Shows::One(&["exclude_label"])),
-        ],
-    ),
-    (
+/// Every section, one per animation, in the order the page shows them.
+pub const SECTIONS: &[Exhibit] = &[
+    exhibit("Nova", "The last blob of a group bursts", Reach::Rim(1.3), NOVA, lone_group, nova, watch),
+    exhibit("Exclusion", "Blobs leave with their value", Reach::Rim(1.35), EXCLUSION, floor_rises, exclusion, watch),
+    exhibit(
         "Overflow",
-        &[
-            an_overflow("Everything together", "All of the warning, to the end", WARNING),
-            an_overflow("Closing ring", "It lands as the grace runs out", Shows::One(&["warn_ring"])),
-            an_overflow("Edge glow", "Around the whole screen", Shows::One(&["warn_edge"])),
-            an_overflow("Countdown", "The last seconds", Shows::One(&["warn_count"])),
-        ],
+        "Outside the rim, to the end",
+        Reach::Rim(1.7),
+        &["warn_ring", "warn_edge", "warn_count"],
+        adrift,
+        strays,
+        watch,
     ),
+    exhibit("Merge", "Two pairs, then five at once", Reach::Pairs(2.6), MERGE, as_is, merges, watch),
+    exhibit("Chain", "The combo climbs", Reach::Pairs(2.4), MERGE, as_is, chain, watch),
+    exhibit("Goo", "Identical blobs flow together", Reach::Pairs(3.0), &["blend"], as_is, goo, stir),
+    exhibit("Bonds", "Tethers, when m is 3", Reach::Rim(1.3), &["show_bonds", "blend"], bonded, bonds, third_ones),
+    exhibit(
+        "Launch",
+        "The jolt lands before the merge",
+        Reach::Ring,
+        &["merge_delay", "delay_clump", "wobble", "merge_ring"],
+        no_group_nova,
+        clump,
+        volley,
+    ),
+    exhibit(
+        "Seeds",
+        "They grow in, then merge down",
+        Reach::Rim(1.3),
+        &["nova_cooldown", "wobble", "merge_ring", "merge_points"],
+        as_is,
+        seeds,
+        watch,
+    ),
+    exhibit("Glimmer", "On the peak", Reach::Pairs(1.5), &["glimmer", "sparkles"], as_is, peak, watch),
+    exhibit("Values", "Each group's colours, doubling", Reach::Pairs(1.9), DIGITS, on_show, values, double),
 ];
