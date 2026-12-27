@@ -59,6 +59,7 @@ Why it's split this way:
 - [x] Phone check of the Phase 1 sandbox: tap, drag, hold, panel, Copy values. Ethan's tuned gravity (420) is now the sandbox default.
 - [x] Config panel v3 (Ethan's 2026-12-21 list): one column holding everything, no veil, touches outside it reach the game; a global section (palette, profiles, the button) in the bottom fifth; refinements, values kept across reloads, reset to Shipped by a new build (`panel.rs`, `tune.rs`).
 - [x] Slider pass (Ethan, 2026-12-21): our own slider (`slider.rs`), live only on the selected card; round units, notches, log scale for wide ranges, repeat while held, the profile's value marked on the track; typed values, foldable groups, rename and delete for profiles.
+- [x] "Reset best" beside "New game" in the Dice panel (Ethan, 2026-12-27): asks first, and resets only the mode in play. Blob Merge keeps no best score.
 - [x] Config cards never run past the panel: when a card's values leave its label less than 6 em, they take their own row (long choice names had pushed the whole panel off the left edge on phones). `Schema::steps` adds a notched slider for ordered choices, one notch per option. `snapshot_phone_panel` (ignored test) renders the open panel at phone size to `target/panel/phone.png`.
 
 ### 2. Dice Merge

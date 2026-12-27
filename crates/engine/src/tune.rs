@@ -1134,7 +1134,8 @@ fn ask_value<C>(field: &Field<C>, current: &mut C) -> Option<f64> {
     prompt(&message, &field.text(current))?.trim().replace(',', ".").parse().ok()
 }
 
-fn confirm(_message: &str) -> bool {
+/// Asks a yes or no question with the browser's own dialog; natively, yes.
+pub fn confirm(_message: &str) -> bool {
     #[cfg(target_arch = "wasm32")]
     return web_sys::window().is_some_and(|w| w.confirm_with_message(_message).unwrap_or(false));
     #[cfg(not(target_arch = "wasm32"))]
