@@ -414,11 +414,11 @@ pub fn leaving(s: &mut Shapes, c: &Config, at: Vec2, r: f32, group: u8, value: V
 pub fn charging(s: &mut Shapes, c: &Config, at: Vec2, r: f32, group: u8, value: Value, k: f32) {
     let r = r * (1.0 + 0.25 * k * k);
     let glow = gold();
-    s.circle(at, r * (1.1 + 0.5 * k), [glow[0], glow[1], glow[2], 0.25 + 0.5 * k]).soft(r * 0.8);
+    s.circle(at, r * (1.1 + 0.5 * k), [glow[0], glow[1], glow[2], c.nova_glow * (0.25 + 0.5 * k)]).soft(r * 0.8);
     let mut st = style(c, group, value, false, r);
-    st.fill = mix(st.fill, shine(), 0.75 * k * k);
+    st.fill = mix(st.fill, shine(), 0.75 * k * k * c.nova_glow);
     s.goo(&[(at, r)], &[], &st);
-    number(s, c, at, r, blob_color(group, value), value, false, 1.0 - k * k);
+    number(s, c, at, r, blob_color(group, value), value, false, 1.0 - k * k * c.nova_glow);
 }
 
 /// A nova's rays: slivers of light turning around `at`, out to `reach`.
