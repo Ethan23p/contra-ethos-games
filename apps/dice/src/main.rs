@@ -322,6 +322,16 @@ impl DiceApp {
         grabbed - (cell(cluster.cells[grab].0) - mid(cluster)) * pitch
     }
 
+    /// Forgets the best score of the mode in play; the game under way can set
+    /// the next one.
+    fn reset_best(&mut self) {
+        self.best = 0.0;
+        if self.persist {
+            engine::tune::storage::save(&best_key(self.mode), "0");
+        }
+        self.refresh_info();
+    }
+
     /// Keeps the game's rules in step with the panel. A new board size starts
     /// a new game; the rest apply mid-game, keeping the game's own board,
     /// gravity and largest cluster.
@@ -650,8 +660,18 @@ impl App for DiceApp {
     }
 
     fn config_actions(&mut self, ui: &mut engine::egui::Ui) {
-        if ui.add(engine::egui::Button::new("New game").min_size([ui.available_width(), 0.0].into())).clicked() {
+        use engine::egui::Button;
+        let half = [(ui.available_width() - ui.spacing().item_spacing.x) / 2.0, 0.0];
+        if ui.add(Button::new("New game").min_size(half.into())).clicked() {
             self.new_game();
+        }
+        if ui.add_enabled(self.best > 0.0, Button::new("Reset best").min_size(half.into())).clicked() {
+            let (mode, best) = (menu::title(self.mode), self.best.round());
+            if engine::tune::confirm(&format!(
+                "Reset your best score in {mode}? It's {best}, and this can't be undone."
+            )) {
+                self.reset_best();
+            }
         }
     }
 }

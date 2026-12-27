@@ -198,7 +198,8 @@ impl Panel {
         }
         ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
             ui.spacing_mut().item_spacing = vec2(6.0, GAP);
-            ui.spacing_mut().button_padding.y = 0.0;
+            // Narrow enough for three buttons in a row on a phone.
+            ui.spacing_mut().button_padding = vec2(6.0, 0.0);
             ui.spacing_mut().interact_size.y = row;
             ui.horizontal(|ui| {
                 crate::palette::header(ui, &mut self.palette_open);
