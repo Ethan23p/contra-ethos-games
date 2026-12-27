@@ -24,6 +24,8 @@ pub struct Menu {
     pub open: bool,
     /// Whether the config overlay shows. Per device, across games.
     pub dev: bool,
+    /// The game's version, shown small under the choices.
+    version: &'static str,
     persist: bool,
     anchor: Anchor,
     /// The button's centre from the anchor, in ems.
@@ -40,14 +42,14 @@ const CHOICE: Vec2 = Vec2::new(13.0, 3.25);
 
 impl Menu {
     /// The menu, in the current palette's text and surface roles.
-    pub fn new(anchor: Anchor, offset: Vec2) -> Self {
+    pub fn new(anchor: Anchor, offset: Vec2, version: &'static str) -> Self {
         let dev = storage::load("dev-mode").is_some_and(|s| s.trim() == "on");
-        Self { dev, persist: true, ..Self::unsaved(anchor, offset) }
+        Self { dev, persist: true, ..Self::unsaved(anchor, offset, version) }
     }
 
     /// Dev mode off, and a toggle isn't remembered (tests).
-    fn unsaved(anchor: Anchor, offset: Vec2) -> Self {
-        Self { open: false, dev: false, persist: false, anchor, offset, taken: false, pressing: false }
+    fn unsaved(anchor: Anchor, offset: Vec2, version: &'static str) -> Self {
+        Self { open: false, dev: false, version, persist: false, anchor, offset, taken: false, pressing: false }
     }
 
     fn button(&self, s: &Screen) -> Vec2 {
@@ -136,6 +138,9 @@ impl Menu {
             s.rounded_rect(center, track, track.y * 0.5, rgba(ink, if self.dev { 0.6 } else { 0.15 }));
             let knob = center + Vec2::new(side * (track.x - track.y) * 0.5, 0.0);
             s.circle(knob, track.y * 0.38, color(if self.dev { role::SURFACE } else { ink }));
+
+            let below = Vec2::new(0.0, screen.em(CHOICE.y * 0.5 + 1.4));
+            s.text(dev + below, screen.em(0.7), &format!("VERSION {}", self.version), color(role::DIM));
         }
         s.view = view;
     }
@@ -159,7 +164,7 @@ mod tests {
     }
 
     fn menu() -> (Menu, Vec2) {
-        (Menu::unsaved(Anchor::TOP, Vec2::new(0.0, 2.0)), Vec2::new(200.0, 32.0))
+        (Menu::unsaved(Anchor::TOP, Vec2::new(0.0, 2.0), "1.0.0"), Vec2::new(200.0, 32.0))
     }
 
     #[test]

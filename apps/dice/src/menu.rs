@@ -171,6 +171,8 @@ pub struct ModeMenu {
     time: f32,
 }
 
+/// The game's versions, newest first.
+const VERSIONS: &str = include_str!("../VERSIONS.md");
 const DEV_KEY: &str = "dev-mode";
 const CUSTOM_KEY: &str = "dice-custom";
 /// Half the menu button's touch target, in ems.
@@ -296,7 +298,8 @@ impl ModeMenu {
 
         let h = s.em(3.0);
         push(&mut items, Hit::Dev, Vec2::new(mid, y + h * 0.5), Vec2::new(s.em(12.0), h));
-        y += h + s.em(1.5);
+        // Its lower part holds the version.
+        y += h + s.em(2.0);
         (items, y)
     }
 
@@ -544,6 +547,8 @@ impl ModeMenu {
                     let side = if self.dev { 1.0 } else { -1.0 };
                     let knob = tc + Vec2::new(side * (track.x - track.y) * 0.5, 0.0);
                     s.circle(knob, track.y * 0.38, rgb(if self.dev { SURFACE } else { TEXT }));
+                    let version = format!("VERSION {}", engine::version::current(VERSIONS));
+                    s.text(c + Vec2::new(0.0, size.y * 0.5 + sc.em(0.6)), sc.em(0.65), &version, rgb(DIM));
                 }
             }
         }
@@ -597,6 +602,11 @@ mod tests {
     fn at(m: &ModeMenu, hit: Hit, info: &Info) -> Vec2 {
         let (items, _) = m.layout(&screen(), info);
         items.iter().find(|i| i.hit == hit).expect("laid out").center - Vec2::new(0.0, m.scroll)
+    }
+
+    #[test]
+    fn versions_step_one_at_a_time() {
+        assert_eq!(engine::version::check(VERSIONS), Ok(()));
     }
 
     #[test]
