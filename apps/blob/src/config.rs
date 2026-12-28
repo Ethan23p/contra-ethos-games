@@ -94,6 +94,11 @@ pub struct Config {
     pub sparkles: i32,
     pub glint_rate: f32,
     pub wobble: f32,
+    /// The next blob, waiting beside the launcher on its ring: its size, how far
+    /// along the ring it sits, and how long it takes to roll in, s.
+    pub next_size: f32,
+    pub next_along: f32,
+    pub next_roll: f32,
     /// Opacity of a merge's splash ring, and of the points rising from it.
     pub merge_ring: f32,
     pub merge_points: f32,
@@ -273,6 +278,9 @@ impl Config {
             sparkles: 3,
             glint_rate: 0.6,
             wobble: 0.22,
+            next_size: 0.7,
+            next_along: 1.8,
+            next_roll: 0.18,
             merge_ring: 0.35,
             merge_points: 1.0,
             points_out: 1.3,
@@ -484,6 +492,10 @@ impl Tunable for Config {
             .float("merge_points", "Points scored", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_points)
             .float("points_out", "Points out from the merge", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_out)
             .float("points_drift", "Points drift further", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_drift);
+        s.group("Next blob")
+            .float("next_size", "Size", "× launcher blob", 0.0..=1.5, 0.01, |c| &mut c.next_size)
+            .float("next_along", "Distance along the ring", "× radius", -8.0..=8.0, 0.05, |c| &mut c.next_along)
+            .float("next_roll", "Rolls in over", "s", 0.0..=2.0, 0.01, |c| &mut c.next_roll);
         s.group("Pool display").float("pool_size", "Size", "em", 0.5..=6.0, 0.05, |c| &mut c.pool_size).float(
             "pool_opacity",
             "Opacity",
