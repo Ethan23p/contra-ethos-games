@@ -36,6 +36,8 @@ pub struct Stage {
     /// Angles launched at during a freeze, and when the next may leave.
     pub held: VecDeque<f32>,
     next_held: f32,
+    /// When the launcher last let go, for the next blob to roll in.
+    launched: f32,
     /// Randomness for effects only, apart from the game's.
     fx: Rng,
 }
@@ -138,6 +140,7 @@ impl Stage {
             freeze: Freeze { at: 0.0, length: 0.0, elapsed: 0.0 },
             held: VecDeque::new(),
             next_held: 0.0,
+            launched: f32::NEG_INFINITY,
             fx: Rng::new(seed ^ 0x5eed),
             game,
         }
@@ -168,6 +171,7 @@ impl Stage {
             self.held.push_back(self.aim);
         } else {
             self.game.launch(&c.physics(), self.aim);
+            self.launched = self.time;
         }
     }
 
@@ -188,6 +192,7 @@ impl Stage {
             && let Some(aim) = self.held.pop_front()
         {
             self.game.launch(&physics, aim);
+            self.launched = self.time;
             self.next_held = self.time + HELD_APART;
         }
         self.game.rules = c.rules();
@@ -440,8 +445,17 @@ impl Stage {
         }
 
         if self.ended.is_none() {
+            // The next blob waits beside the launcher on the ring, and rolls into
+            // it, growing, once the one before has left; another grows in behind.
+            let rolled = ((now - self.launched) / c.next_roll.max(1e-3)).clamp(0.0, 1.0);
+            let ease = 1.0 - (1.0 - rolled).powi(3);
+            let spot = |along: f32| centre + Vec2::from_angle(self.aim - along * c.next_along * r / c.ring) * c.ring;
+            if let Some(&(g, v)) = self.game.queue.get(1).filter(|_| c.next_size * ease > 0.01) {
+                look::draw_one(s, c, spot(1.0), drawn * c.next_size * ease, g, v, Some(v) == peak, now);
+            }
             let (g, v) = self.game.queue[0];
-            look::draw_one(s, c, launcher, drawn, g, v, Some(v) == peak, now);
+            let size = c.next_size + (1.0 - c.next_size) * ease;
+            look::draw_one(s, c, spot(1.0 - ease), drawn * size, g, v, Some(v) == peak, now);
         }
 
         // Texts stay whole on the screen, wherever they're sent.

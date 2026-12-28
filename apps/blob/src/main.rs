@@ -260,7 +260,7 @@ impl App for BlobApp {
         self.view = self.fit(&screen, self.stage.centre(f.alpha));
         self.stage.draw(s, &c, self.view, screen, View::PIXELS, screen.em(self.band), f.alpha);
 
-        // The band: a plain readout on the left, the next blob on the right.
+        // The band: a plain readout on the left.
         s.view = View::PIXELS;
         let left = |s: &Shapes, size: f32, text: &str, y: f32| {
             screen.at(Anchor::TOP_LEFT, Vec2::new(screen.em(1.0) + s.text_width(size, text) * 0.5, screen.em(y)))
@@ -276,12 +276,6 @@ impl App for BlobApp {
         if self.best > BigUint::ZERO {
             let best = format!("BEST {}", abbreviate_past(&self.best, SCORE_DIGITS));
             s.text(left(s, size, &best, 2.75), size, &best, rgb(DIM));
-        }
-        if let Some(&(g, v)) = g.queue.get(1) {
-            let next = screen.at(Anchor::TOP_RIGHT, Vec2::new(-screen.em(2.0), screen.em(1.75)));
-            look::draw_one(s, &c, next, screen.em(1.0), g, v, Some(v) == self.stage.shown_peak(), self.stage.time);
-            let size = screen.em(0.8);
-            s.text(next - Vec2::new(screen.em(1.6) + s.text_width(size, "NEXT") * 0.5, 0.0), size, "NEXT", rgb(DIM));
         }
 
         self.stage.draw_ended(s, screen, View::PIXELS, &self.best);
