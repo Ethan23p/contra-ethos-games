@@ -383,7 +383,7 @@ const DIGITS: &[&str] = &["ramp_overlay", "ramp_smooth", "digit_shadow", "digit_
 /// Every section, one per animation, in the order the page shows them.
 pub const SECTIONS: &[Exhibit] = &[
     exhibit("Nova", "The last blob of a group bursts", Reach::Rim(1.3), NOVA, lone_group, nova, watch),
-    exhibit("Exclusion", "Blobs leave with their value", Reach::Rim(1.35), EXCLUSION, floor_rises, exclusion, watch),
+    exhibit("Exclusion", "Blobs leave with their value", Reach::Rim(1.75), EXCLUSION, floor_rises, exclusion, watch),
     exhibit(
         "Overflow",
         "Outside the rim, to the end",

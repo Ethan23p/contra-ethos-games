@@ -97,6 +97,10 @@ pub struct Config {
     /// Opacity of a merge's splash ring, and of the points rising from it.
     pub merge_ring: f32,
     pub merge_points: f32,
+    /// How far out from a merge its points start, away from the field's
+    /// centre, and how much further they drift.
+    pub points_out: f32,
+    pub points_drift: f32,
     /// The pool's blobs under the score: their diameter in ems, and opacity
     /// (0 hides them and gives their room back).
     pub pool_size: f32,
@@ -129,6 +133,8 @@ pub struct Config {
     pub nova_wave: f32,
     pub nova_drops: i32,
     pub nova_name: f32,
+    /// How far over the last blob the name is, of the screen's height.
+    pub nova_name_up: f32,
     pub nova_sparks: i32,
     pub nova_shake: f32,
     /// Exclusion flair: the freeze, dim and shake as for a
@@ -141,6 +147,8 @@ pub struct Config {
     pub exclude_shards: i32,
     pub exclude_shake: f32,
     pub exclude_label: bool,
+    /// How far over the top of the rim the value is named, of the screen's height.
+    pub exclude_label_up: f32,
     /// The droplets every blob leaving has.
     pub exclude_drops: i32,
     /// The implementation zoo: how long each section plays before it restarts,
@@ -267,6 +275,8 @@ impl Config {
             wobble: 0.22,
             merge_ring: 0.35,
             merge_points: 1.0,
+            points_out: 1.3,
+            points_drift: 1.0,
             pool_size: 1.75,
             pool_opacity: 1.0,
             warn_after: 1.0,
@@ -285,6 +295,7 @@ impl Config {
             nova_wave: 0.7,
             nova_drops: 22,
             nova_name: 1.0,
+            nova_name_up: 0.2,
             nova_sparks: 0,
             nova_shake: 0.0,
             exclude_freeze: 0.0,
@@ -294,6 +305,7 @@ impl Config {
             exclude_shards: 0,
             exclude_shake: 0.0,
             exclude_label: false,
+            exclude_label_up: 0.2,
             exclude_drops: 5,
             zoo_loop: 4.5,
             zoo_speed: 1.0,
@@ -469,7 +481,9 @@ impl Tunable for Config {
             .float("link_width", "Bond tether width", "× radius", 0.0..=1.0, 0.01, |c| &mut c.link_width)
             .float("wobble", "Merge pop wobble", "× size", 0.0..=1.0, 0.01, |c| &mut c.wobble)
             .float("merge_ring", "Merge splash ring", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_ring)
-            .float("merge_points", "Points scored", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_points);
+            .float("merge_points", "Points scored", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_points)
+            .float("points_out", "Points out from the merge", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_out)
+            .float("points_drift", "Points drift further", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_drift);
         s.group("Pool display").float("pool_size", "Size", "em", 0.5..=6.0, 0.05, |c| &mut c.pool_size).float(
             "pool_opacity",
             "Opacity",
@@ -516,6 +530,7 @@ impl Tunable for Config {
             .float("nova_wave", "Shockwave", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_wave)
             .int("nova_drops", "Droplets", "", 0..=200, |c| &mut c.nova_drops)
             .float("nova_name", "Name and bonus", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_name)
+            .float("nova_name_up", "Name moved up", "of screen", -0.5..=1.0, 0.01, |c| &mut c.nova_name_up)
             .float("nova_rays", "Rays", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_rays)
             .int("nova_sparks", "Glints thrown", "", 0..=200, |c| &mut c.nova_sparks)
             .float("nova_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.nova_shake);
@@ -527,7 +542,8 @@ impl Tunable for Config {
             .int("exclude_drops", "Droplets per blob", "", 0..=60, |c| &mut c.exclude_drops)
             .int("exclude_shards", "Shards per blob", "", 0..=60, |c| &mut c.exclude_shards)
             .float("exclude_shake", "Shake", "em", 0.0..=5.0, 0.05, |c| &mut c.exclude_shake)
-            .toggle("exclude_label", "Name the value that left", |c| &mut c.exclude_label);
+            .toggle("exclude_label", "Name the value that left", |c| &mut c.exclude_label)
+            .float("exclude_label_up", "Name moved up", "of screen", -0.5..=1.0, 0.01, |c| &mut c.exclude_label_up);
         s.group("Implementation zoo")
             .float("zoo_loop", "Restart every", "s", 0.5..=60.0, 0.5, |c| &mut c.zoo_loop)
             .float("zoo_speed", "Speed", "×", 0.02..=8.0, 0.01, |c| &mut c.zoo_speed)

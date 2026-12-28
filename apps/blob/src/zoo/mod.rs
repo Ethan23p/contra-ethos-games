@@ -296,7 +296,7 @@ impl Section {
         let view = View { scale, offset: min + area.size * 0.5 - self.stage.centre(alpha) * scale };
 
         s.clip = Some((min, min + area.size));
-        self.stage.draw(s, &own, view, area, pixels, alpha);
+        self.stage.draw(s, &own, view, area, pixels, 0.0, alpha);
         self.stage.draw_ended(s, area, pixels, &self.stage.game.score);
         s.view = pixels;
         // It fades as it starts over, so the jump back reads as one.
