@@ -198,14 +198,16 @@ impl Default for Config {
             digit_outline_width: 0.045,
             digit_shadow_x: 0.055,
             digit_shadow_y: 0.045,
-            // Ethan's pick of the flair in the implementation zoo, 2026-12-27.
-            nova_freeze: 0.45,
+            // Ethan's pick of the flair in the implementation zoo, 2026-12-28.
+            nova_freeze: 0.32,
             nova_flash: 0.0,
-            nova_shake: 0.5,
-            exclude_freeze: 0.3,
-            exclude_strike: 0.9,
-            exclude_shards: 9,
-            exclude_shake: 0.2,
+            nova_shake: 0.3,
+            nova_drops: 40,
+            exclude_freeze: 0.2,
+            exclude_strike: 0.8,
+            exclude_drops: 40,
+            exclude_shards: 16,
+            exclude_shake: 0.15,
             exclude_label: true,
             ..Self::from_physics(Physics::default())
         }
