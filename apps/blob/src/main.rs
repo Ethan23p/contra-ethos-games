@@ -210,6 +210,8 @@ impl App for BlobApp {
 
     fn update(&mut self, dt: f32) {
         self.pick_view();
+        // What a step throws takes its colour now, before the frame is drawn.
+        look::set_ramps(&self.tuner.current);
         if self.menu.open {
             self.stage.still();
             if let Some(zoo) = &mut self.zoo {
@@ -592,13 +594,13 @@ mod tests {
     }
 
     #[test]
-    fn flair_ships_off_and_is_on_in_dev() {
-        let c = Config::default();
-        assert_eq!([c.nova_freeze, c.nova_dim, c.nova_rays, c.nova_glow, c.nova_shake], [0.0; 5]);
-        assert_eq!([c.exclude_freeze, c.exclude_dim, c.exclude_flash, c.exclude_strike, c.exclude_shake], [0.0; 5]);
-        assert!(c.nova_sparks == 0 && c.exclude_shards == 0 && !c.exclude_label);
-        let d = Config::in_dev();
-        assert!(d.nova_freeze > 0.0 && d.exclude_freeze > 0.0);
+    fn flair_still_being_tried_ships_off_and_is_on_in_dev() {
+        let (c, d) = (Config::default(), Config::in_dev());
+        let trying = |c: &Config| {
+            let sparks = c.nova_sparks as f32;
+            [c.nova_dim, c.nova_rays, c.nova_glow, c.nova_flash, c.exclude_dim, c.exclude_flash, sparks]
+        };
+        assert!(trying(&c).iter().all(|v| *v == 0.0) && trying(&d).iter().all(|v| *v > 0.0));
         assert!(d.rules() == c.rules() && d.physics() == c.physics(), "in-dev only changes the look");
     }
 

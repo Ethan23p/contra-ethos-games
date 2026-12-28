@@ -105,15 +105,15 @@ fn merges(c: &Config) -> Stage {
         c,
         3,
         &[
-            (0, 3, -0.5, -0.87, 0.9),
-            (0, 3, 0.5, -0.87, 0.9),
-            (1, 2, -1.0, 0.0, 2.7),
-            (1, 2, 0.0, 0.0, 2.7),
-            (2, 1, 1.0, 0.0, 4.8),
-            (2, 1, 0.5, 0.87, 4.8),
-            (2, 1, 1.5, 0.87, 4.8),
-            (2, 1, 0.0, 1.73, 4.8),
-            (2, 1, 1.0, 1.73, 4.8),
+            (0, 3, -0.5, -0.87, 0.5),
+            (0, 3, 0.5, -0.87, 0.5),
+            (1, 2, -1.0, 0.0, 1.5),
+            (1, 2, 0.0, 0.0, 1.5),
+            (2, 1, 1.0, 0.0, 2.6),
+            (2, 1, 0.5, 0.87, 2.6),
+            (2, 1, 1.5, 0.87, 2.6),
+            (2, 1, 0.0, 1.73, 2.6),
+            (2, 1, 1.0, 1.73, 2.6),
         ],
     )
 }
@@ -132,7 +132,7 @@ fn goo(c: &Config) -> Stage {
 
 /// Flings the blobs apart now and then, for the well to bring back.
 fn stir(s: &mut Stage, _: &Config, from: f32, to: f32) {
-    if beat(from, to, 0.8, 2.4) {
+    if beat(from, to, 0.4, 2.0) {
         let centre = s.game.field.centre;
         for (k, b) in s.game.field.blobs.iter_mut().enumerate() {
             let out = (b.pos - centre).normalize_or_zero();
@@ -146,8 +146,8 @@ fn chain(c: &Config) -> Stage {
         c,
         1,
         &[
-            (0, 1, 0.0, 0.0, 1.0),
-            (0, 1, 1.0, 0.0, 1.0),
+            (0, 1, 0.0, 0.0, 0.5),
+            (0, 1, 1.0, 0.0, 0.5),
             (0, 2, 0.5, 0.87, 0.0),
             (0, 3, -0.5, 0.87, 0.0),
             (0, 4, -1.0, 0.0, 0.0),
@@ -187,7 +187,7 @@ fn bonds(c: &Config) -> Stage {
 
 /// Stretches the pairs, then launches at an end of each.
 fn third_ones(s: &mut Stage, c: &Config, from: f32, to: f32) {
-    if beat(from, to, 0.6, 1.3) && to < 4.0 {
+    if beat(from, to, 0.4, 1.0) && to < 2.0 {
         for (a, b) in s.game.field.bonds.clone() {
             let at = |id| s.game.field.blob(id).map_or(Vec2::ZERO, |b| b.pos);
             let apart = (at(b) - at(a)).normalize_or_zero() * 220.0;
@@ -202,7 +202,7 @@ fn third_ones(s: &mut Stage, c: &Config, from: f32, to: f32) {
             }
         }
     }
-    launches(s, c, from, to, &[(3.8, -0.49), (5.6, 2.54)]);
+    launches(s, c, from, to, &[(1.9, -0.49), (2.9, 2.54)]);
 }
 
 /// So a launch that merges a group down to one blob stays a launch.
@@ -230,7 +230,7 @@ fn clump(c: &Config) -> Stage {
 }
 
 fn volley(s: &mut Stage, c: &Config, from: f32, to: f32) {
-    launches(s, c, from, to, &[(0.8, 0.0), (2.4, 4.2), (4.0, 2.1), (5.6, 5.24)]);
+    launches(s, c, from, to, &[(0.5, 0.0), (1.4, 4.2), (2.3, 2.1), (3.2, 5.24)]);
 }
 
 fn seeds(c: &Config) -> Stage {
@@ -238,7 +238,7 @@ fn seeds(c: &Config) -> Stage {
     let mut rng = blob::Rng::new(11);
     s.game.field.scatter(&c.physics(), &mut rng, Vec2::ZERO, 24, 3, |rng| Value::pow2(1 + rng.below(3) as u32));
     for b in &mut s.game.field.blobs {
-        b.cooldown = 1.0 + c.nova_cooldown * rng.unit() as f32;
+        b.cooldown = 0.6 + c.nova_cooldown * rng.unit() as f32;
     }
     Stage::with(s.game, 7)
 }
@@ -260,7 +260,7 @@ fn values(c: &Config) -> Stage {
 
 /// Doubles every blob, as a merge would.
 fn double(s: &mut Stage, _: &Config, from: f32, to: f32) {
-    if beat(from, to, 0.8, 0.35) {
+    if beat(from, to, 0.5, 0.35) {
         for b in &mut s.game.field.blobs {
             b.value = b.value.doubled(1);
             s.born.insert(b.id, (Birth::Pop, s.time));
@@ -278,8 +278,8 @@ fn nova(c: &Config) -> Stage {
         c,
         2,
         &[
-            (0, 3, -0.5, 0.0, 1.0),
-            (0, 3, 0.5, 0.0, 1.0),
+            (0, 3, -0.5, 0.0, 0.5),
+            (0, 3, 0.5, 0.0, 0.5),
             (1, 1, 0.0, -0.9, 0.0),
             (1, 2, 0.0, 0.9, 0.0),
             (1, 3, -1.1, 0.8, 0.0),
@@ -301,11 +301,11 @@ fn exclusion(c: &Config) -> Stage {
         c,
         3,
         &[
-            (0, 12, -0.5, 0.0, 1.0),
-            (0, 12, 0.5, 0.0, 1.0),
-            (1, 12, 0.0, 0.87, 4.4),
-            (1, 12, 1.0, 0.87, 4.4),
-            (1, 12, 0.5, 1.73, 4.4),
+            (0, 12, -0.5, 0.0, 0.4),
+            (0, 12, 0.5, 0.0, 0.4),
+            (1, 12, 0.0, 0.87, 2.1),
+            (1, 12, 1.0, 0.87, 2.1),
+            (1, 12, 0.5, 1.73, 2.1),
             (2, 1, -1.5, 0.0, 0.0),
             (1, 1, 1.5, 0.0, 0.0),
             (0, 1, 0.0, -0.87, 0.0),
