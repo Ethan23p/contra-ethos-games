@@ -44,6 +44,8 @@ pub enum Flash {
     /// A merge finished: a splash, and the points it scored.
     Pop {
         at: Vec2,
+        /// Which way is out, from the field's centre.
+        out: Vec2,
         points: BigUint,
         combo: u32,
     },
@@ -97,6 +99,18 @@ impl Freeze {
     pub fn on(&self) -> bool {
         self.elapsed < self.length
     }
+}
+
+/// Which way points go from a merge `from` the field's centre: away from it,
+/// and up from a merge right on it.
+fn outward(from: Vec2, radius: f32) -> Vec2 {
+    (from - Vec2::new(0.0, 0.25 * radius)).normalize_or(Vec2::NEG_Y)
+}
+
+/// How far a text's middle is from its edge in the direction `dir`, about:
+/// added to a distance, the text clears it whichever way it lies.
+fn reach(half: Vec2, dir: Vec2) -> f32 {
+    (half * dir.abs()).element_sum()
 }
 
 /// Launches made during a freeze leave this far apart once it ends, s.
@@ -190,7 +204,9 @@ impl Stage {
                     let color = look::blob_color(b.group, b.value);
                     Flash::Ring { at, color, size: r * (1.0 + 0.25 * count as f32) }
                 }
-                Event::Scored { points, combo, at, .. } => Flash::Pop { at, points, combo },
+                Event::Scored { points, combo, at, .. } => {
+                    Flash::Pop { at, out: outward(at - self.game.field.centre, c.radius), points, combo }
+                }
                 Event::Excluded { group, value, at, .. } => {
                     let drops = c.exclude_drops.max(0) as usize;
                     let color = look::grey(look::blob_color(group, value), 0.6);
@@ -307,8 +323,10 @@ impl Stage {
     }
 
     /// The field, its effects and its warnings. `view` places the field;
-    /// `pixels` and `screen` are the area it's the whole screen of.
-    pub fn draw(&self, s: &mut Shapes, c: &Config, view: View, screen: Screen, pixels: View, a: f32) {
+    /// `pixels` and `screen` are the area it's the whole screen of, and `top`
+    /// how much of that a readout takes, px: texts stay below it.
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(&self, s: &mut Shapes, c: &Config, view: View, screen: Screen, pixels: View, top: f32, a: f32) {
         s.view = view;
         let frozen = self.freeze.on();
         // Only what's drawn shakes; aiming still reads the steady view.
@@ -426,7 +444,13 @@ impl Stage {
             look::draw_one(s, c, launcher, drawn, g, v, Some(v) == peak, now);
         }
 
-        // Points rise from where they were scored.
+        // Texts stay whole on the screen, wherever they're sent.
+        let (min, max) = (pixels.offset + Vec2::new(0.0, top), pixels.offset + screen.size);
+        let (min, max) = (view.to_world(min), view.to_world(max));
+        let keep_in = |at: Vec2, half: Vec2| at.min(max - half).max(min + half);
+        let up = |share: f32| Vec2::new(0.0, screen.size.y * share / view.scale);
+
+        // Points drift out from where they were scored, clear of the blobs.
         for (flash, t) in &self.flashes {
             let k = (now - t) / flash.life();
             // A nova names itself where its merge would; frozen, they'd sit on
@@ -435,16 +459,23 @@ impl Stage {
             if frozen && matches!(flash, Flash::Pop { .. }) && self.flashes.iter().any(nova) {
                 continue;
             }
+            let ease = 1.0 - (1.0 - k).powi(3);
+            let half = |s: &Shapes, size: f32, text: &str| Vec2::new(s.text_width(size, text), size) * 0.5;
             let (at, text, size, most) = match *flash {
-                Flash::Pop { at, ref points, combo } if combo > 1 => {
-                    (at, format!("+{} ×{combo}", abbreviate(points)), r * 0.8, c.merge_points)
+                Flash::Pop { at, out, ref points, combo } => {
+                    let times = if combo > 1 { format!(" ×{combo}") } else { String::new() };
+                    let (text, size) = (format!("+{}{times}", abbreviate(points)), r * 0.8);
+                    let far = r * (c.points_out + c.points_drift * ease) + reach(half(s, size, &text), out);
+                    (at + out * far, text, size, c.merge_points)
                 }
-                Flash::Pop { at, ref points, .. } => (at, format!("+{}", abbreviate(points)), r * 0.8, c.merge_points),
-                Flash::Nova { at, bonus, .. } => (at, format!("NOVA +{}", abbreviate(bonus)), r * 1.3, c.nova_name),
+                Flash::Nova { at, bonus, .. } => {
+                    let over = up(c.nova_name_up) + Vec2::new(0.0, r * (1.2 + 1.5 * ease));
+                    (at - over, format!("NOVA +{}", abbreviate(bonus)), r * 1.3, c.nova_name)
+                }
                 _ => continue,
             };
-            let ease = 1.0 - (1.0 - k).powi(3);
-            s.text(at - Vec2::new(0.0, r * (1.2 + 1.5 * ease)), size, &text, rgba(TEXT, most * (1.0 - k * k)));
+            let at = keep_in(at, half(s, size, &text));
+            s.text(at, size, &text, rgba(TEXT, most * (1.0 - k * k)));
         }
 
         // Which values left the pool, along the top of the rim.
@@ -454,10 +485,14 @@ impl Stage {
         });
         for (row, (value, t, k)) in left_now.enumerate() {
             let size = r * 1.1;
-            let up = Vec2::new(0.0, c.rim - size * (1.4 * row as f32) + r * 0.6 * (1.0 - (-14.0 * t).exp()));
+            let over = Vec2::new(0.0, c.rim + r * 0.6 * (1.0 - (-14.0 * t).exp()));
             let text = format!("{} OUT", abbreviate(value));
             let alpha = 1.0 - k * k;
-            s.text(centre - up, size, &text, rgba(TEXT, alpha)).outline(size * 0.08, rgba(BG, alpha));
+            let half = Vec2::new(s.text_width(size, &text), size) * 0.5;
+            // Several leaving at once sit in rows.
+            let down = Vec2::new(0.0, size * 1.4 * row as f32);
+            let at = keep_in(centre - over - up(c.exclude_label_up), half) + down;
+            s.text(at, size, &text, rgba(TEXT, alpha)).outline(size * 0.08, rgba(BG, alpha));
         }
 
         s.view = pixels;
@@ -483,5 +518,24 @@ impl Stage {
             };
             s.text(mid + Vec2::new(0.0, screen.em(2.1)), screen.em(1.0), &line, rgba(GOLD, k));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn points_go_away_from_the_centre_and_up_from_the_middle() {
+        assert!(outward(Vec2::new(0.0, 80.0), 24.0).y > 0.99, "south goes further south");
+        assert!(outward(Vec2::new(0.0, -80.0), 24.0).y < -0.99);
+        assert!(outward(Vec2::new(-80.0, 6.0), 24.0).x < -0.99);
+        assert_eq!(outward(Vec2::ZERO, 24.0), Vec2::NEG_Y);
+    }
+
+    #[test]
+    fn points_beside_a_blob_clear_it_by_their_own_width() {
+        let half = Vec2::new(40.0, 10.0);
+        assert_eq!((reach(half, Vec2::NEG_X), reach(half, Vec2::Y)), (40.0, 10.0));
     }
 }

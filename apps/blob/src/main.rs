@@ -258,7 +258,7 @@ impl App for BlobApp {
         let ease = if self.band > 0.0 { 1.0 - (-6.0 * f.dt).exp() } else { 1.0 };
         self.band += (band - self.band) * ease;
         self.view = self.fit(&screen, self.stage.centre(f.alpha));
-        self.stage.draw(s, &c, self.view, screen, View::PIXELS, f.alpha);
+        self.stage.draw(s, &c, self.view, screen, View::PIXELS, screen.em(self.band), f.alpha);
 
         // The band: a plain readout on the left, the next blob on the right.
         s.view = View::PIXELS;

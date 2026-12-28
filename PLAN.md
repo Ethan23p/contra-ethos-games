@@ -94,6 +94,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [x] The pool as blobs (2026-12-27): one grey blob per value in the pool, in centred rows under the score, replacing the "POOL low – high" text (`look::draw_pool`; config group "Pool display" sets their size and opacity).
 - [x] Nova cooldowns (2026-12-09): each nova seed sits out merging for its own random time, up to `Rules::nova_cooldown` (3 s, then 1 s from 2026-12-13), so big seeds merge in steps (`Blob::cooldown`; config "Nova seeds wait up to"). Nova seeds per group now go to 100.
 - [x] Nova and exclusion flair (2026-12-27); Ethan's pick ships (freeze, shake, cross-out, shards, name) and the rest is on in the "In-dev" profile (`Config::in_dev`): a freeze frame for each, the field dimming, rays, glints and a shake for a nova; a flash, a cross-out stroke, shards, a shake and "2 OUT" for an exclusion. Launches made during a freeze are held and leave when it ends.
+- [x] Points and notices off the blobs (Ethan, 2026-12-28): points start and drift away from the field's centre, and the nova's name and the value that left sit a fifth of the screen higher. All tunable; texts are kept whole on the screen and below the readout.
 - [x] Implementation zoo (Ethan, 2026-12-27): a second view of Blob, picked on the config panel's View card. One section per animation, looping every 4.5 s (config group "Implementation zoo": loop, speed, section width) on exactly the panel's current values, with a toggle per effect and Enable all / Disable all. The toggles are the config's own fields, so profiles save and load them (`apps/blob/src/zoo/`).
 
 ### 4. Publish
@@ -136,7 +137,6 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 - [ ] Phase 5 design pass, when Ethan calls it.
 - [ ] Ethan's phone pass on the pool schedule, and on a nova of 40 seeds with cooldowns (he'll judge whether piling up needs more).
 - [ ] Ethan's phone pass on the digit padding and largest size. (Settled 2026-12-06: light shadows on dark digits stay at 80%, letter suffixes after T, the score abbreviates past 9 digits.)
-- [ ] Blob, noted by Ethan for later: points offset outward from the field's centre, so they don't cover the blobs that scored; the nova and exclusion texts moved up by about a fifth of the screen.
 - [ ] Ethan's look through Blob's implementation zoo on his phone: which effects still need a toggle.
 
 ## Open decisions

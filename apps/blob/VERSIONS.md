@@ -2,6 +2,7 @@
 
 Newest first; the top line is the version the game shows. How the numbers work is in CLAUDE.md, under Versions.
 
+- 1.2.1 (2026-12-28): Points appear further out from the centre than the blobs that scored them, and the nova and exclusion texts sit higher, so neither covers the blobs.
 - 1.2.0 (2026-12-28): Novas and exclusions land harder: the game freezes for a moment and shakes. A nova's droplets have its blob's colour. Blobs leaving are crossed out and break into shards, and the value that left is named above the field.
 - 1.1.3 (2026-12-27): The implementation zoo has one section per animation, with a toggle for each effect; the toggles are the config panel's own values, so profiles keep them.
 - 1.1.2 (2026-12-27): A page of every effect, playing on a loop with your current settings, behind Dev mode: pick Implementation zoo on the config panel's View card.
