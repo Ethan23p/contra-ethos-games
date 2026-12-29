@@ -17,6 +17,10 @@
 //! A slider moves only on the **active** card, the one last tapped, so a swipe
 //! that scrolls the panel can't change a value (see `slider.rs`).
 //!
+//! Fields, groups and built-in profiles can have a **blurb** ([`Schema::about`],
+//! [`Tunable::about_profile`]). A field's shows on the active card, or on every
+//! card with "All blurbs" ticked; a group's shows while the group is open.
+//!
 //! Any number of fields can be **pinned**: they stay reachable in a small
 //! floating widget while the panel is shut. The panel's layout lives in
 //! `panel.rs`; the cards and the profile controls are drawn here.
@@ -37,6 +41,16 @@ pub trait Tunable: Clone + Default + 'static {
     /// Built-in profiles offered besides Shipped.
     fn presets() -> Vec<(&'static str, Self)> {
         Vec::new()
+    }
+    /// What the built-in profile `name` ("Shipped" or a preset's) is for, shown
+    /// under it in the profile list; empty for nothing.
+    fn about_profile(_name: &str) -> &'static str {
+        ""
+    }
+    /// The groups the built-in profile `name` covers; empty for all of them.
+    /// Loading it leaves every other group as the player has it.
+    fn profile_groups(_name: &str) -> &'static [&'static str] {
+        &[]
     }
 }
 
@@ -70,6 +84,8 @@ pub struct Field<C> {
     pub group: &'static str,
     pub label: &'static str,
     pub unit: &'static str,
+    /// Its blurb, or empty; see [`Schema::about`].
+    pub about: &'static str,
     pub control: Control<C>,
 }
 
@@ -157,6 +173,7 @@ struct ChartCard {
     id: &'static str,
     group: &'static str,
     label: &'static str,
+    about: &'static str,
     chart: Chart,
     pinned: bool,
 }
@@ -167,6 +184,16 @@ pub struct Schema<C> {
     charts: Vec<ChartCard>,
     views: &'static [&'static str],
     group: &'static str,
+    /// The blurbs of the groups that have one, by group.
+    group_blurbs: Vec<(&'static str, &'static str)>,
+    last: Last,
+}
+
+/// What was declared last, for [`Schema::about`] to describe.
+enum Last {
+    Group,
+    Field,
+    Chart,
 }
 
 impl<C> Schema<C> {
@@ -180,6 +207,18 @@ impl<C> Schema<C> {
 
     pub fn group(&mut self, name: &'static str) -> &mut Self {
         self.group = name;
+        self.last = Last::Group;
+        self
+    }
+
+    /// A blurb for whatever was declared just before it: a field, a chart or
+    /// the group. It wraps, so any length works, but a sentence or two reads best.
+    pub fn about(&mut self, text: &'static str) -> &mut Self {
+        match self.last {
+            Last::Group => self.group_blurbs.push((self.group, text)),
+            Last::Field => self.fields.last_mut().expect("a field").about = text,
+            Last::Chart => self.charts.last_mut().expect("a chart").about = text,
+        }
         self
     }
 
@@ -210,7 +249,8 @@ impl<C> Schema<C> {
     /// A chart, shown at the top of its group; see [`Tuner::set_chart`]. The
     /// group needs a field too.
     pub fn chart(&mut self, id: &'static str, label: &'static str) -> &mut Self {
-        self.charts.push(ChartCard { id, group: self.group, label, chart: Chart::default(), pinned: false });
+        self.charts.push(ChartCard { id, group: self.group, label, about: "", chart: Chart::default(), pinned: false });
+        self.last = Last::Chart;
         self
     }
 
@@ -241,7 +281,8 @@ impl<C> Schema<C> {
     }
 
     fn push(&mut self, id: &'static str, label: &'static str, unit: &'static str, control: Control<C>) -> &mut Self {
-        self.fields.push(Field { id, group: self.group, label, unit, control });
+        self.fields.push(Field { id, group: self.group, label, unit, about: "", control });
+        self.last = Last::Field;
         self
     }
 }
@@ -253,6 +294,15 @@ pub struct Profile<C> {
     pub builtin: bool,
     /// False for refinements not saved yet; their values are what they started from.
     pub saved: bool,
+    /// The groups it covers, all if empty; see [`Tunable::profile_groups`].
+    /// Outside them a built-in profile holds Shipped's values.
+    groups: &'static [&'static str],
+}
+
+impl<C> Profile<C> {
+    fn covers(&self, field: &Field<C>) -> bool {
+        self.groups.is_empty() || self.groups.contains(&field.group)
+    }
 }
 
 /// What the runner's panel needs from a game's tuner, whatever its config type.
@@ -288,6 +338,13 @@ pub struct Tuner<C: Tunable> {
     active: Option<&'static str>,
     /// Groups folded to their headings.
     folded: Vec<String>,
+    group_blurbs: Vec<(&'static str, &'static str)>,
+    /// Blurbs show on every card, not only the active one.
+    all_blurbs: bool,
+    /// The topmost card in view: its field and where its top is on screen.
+    top_card: Option<(&'static str, f32)>,
+    /// A card to keep at this height on screen while blurbs above it come and go.
+    anchor: Option<(&'static str, f32)>,
     /// How many refinements have ever been started here, saved or not.
     refinements: u32,
     persist: bool,
@@ -326,11 +383,30 @@ impl<C: Tunable> Tuner<C> {
 
     /// Shipped values and built-in profiles only; saves nothing (tests, snapshots).
     pub fn unsaved() -> Self {
-        let mut schema = Schema { fields: Vec::new(), charts: Vec::new(), views: &[], group: "General" };
+        let mut schema = Schema {
+            fields: Vec::new(),
+            charts: Vec::new(),
+            views: &[],
+            group: "General",
+            group_blurbs: Vec::new(),
+            last: Last::Group,
+        };
         C::schema(&mut schema);
-        let mut profiles = vec![Profile { name: "Shipped".into(), values: C::default(), builtin: true, saved: true }];
+        let shipped = Profile { name: "Shipped".into(), values: C::default(), builtin: true, saved: true, groups: &[] };
+        let mut profiles = vec![shipped];
         for (name, values) in C::presets() {
-            profiles.push(Profile { name: name.into(), values, builtin: true, saved: true });
+            let groups = C::profile_groups(name);
+            for group in groups {
+                debug_assert!(schema.fields.iter().any(|f| f.group == *group), "{name} covers no such group: {group}");
+            }
+            let mut profile = Profile { name: name.into(), values, builtin: true, saved: true, groups };
+            for field in &schema.fields {
+                if !profile.covers(field) {
+                    let v = field.get(&mut C::default());
+                    field.set(&mut profile.values, v);
+                }
+            }
+            profiles.push(profile);
         }
         Self {
             current: C::default(),
@@ -344,6 +420,10 @@ impl<C: Tunable> Tuner<C> {
             startup: None,
             active: None,
             folded: Vec::new(),
+            group_blurbs: schema.group_blurbs,
+            all_blurbs: false,
+            top_card: None,
+            anchor: None,
             refinements: 0,
             persist: false,
             unsettled: false,
@@ -388,6 +468,7 @@ impl<C: Tunable> Tuner<C> {
     /// wasn't on before, to the selected profile's value, or else `spare`'s.
     pub fn switch(&mut self, ids: &[&str], on: bool, spare: &C) {
         let mut spare = spare.clone();
+        let before = self.current.clone();
         let mut changed = false;
         for id in ids {
             let i = self.index(id);
@@ -409,7 +490,7 @@ impl<C: Tunable> Tuner<C> {
             changed = true;
         }
         if changed {
-            self.edited();
+            self.edited(before);
         }
     }
 
@@ -483,6 +564,9 @@ impl<C: Tunable> Tuner<C> {
         if !self.folded.is_empty() {
             text += &format!("folded = {}\n", self.folded.join(" | "));
         }
+        if self.all_blurbs {
+            text += "blurbs = all\n";
+        }
         if let Some(name) = &self.startup {
             text += &format!("default = {name}\n");
         }
@@ -509,6 +593,7 @@ impl<C: Tunable> Tuner<C> {
                     }
                 }
                 None if key == "folded" => self.folded = value.split(" | ").map(String::from).collect(),
+                None if key == "blurbs" => self.all_blurbs = value == "all",
                 None if key == "default" => self.startup = Some(value.to_string()),
                 None if key == "refinements" => self.refinements = value.parse().unwrap_or(0),
                 None => {}
@@ -535,12 +620,13 @@ impl<C: Tunable> Tuner<C> {
         if line("build") != Some(build) {
             return;
         }
+        let (current, unsaved) = rest.split_once("[unsaved]\n").map_or((rest, None), |(c, u)| (c, Some(u)));
         if new_visit && let Some(i) = self.startup.as_deref().and_then(|name| self.find(name)) {
             self.selected = i;
-            self.current = self.profiles[i].values.clone();
+            self.apply_text(current);
+            self.load(false);
             return;
         }
-        let (current, unsaved) = rest.split_once("[unsaved]\n").map_or((rest, None), |(c, u)| (c, Some(u)));
         let name = line("selected").unwrap_or_default();
         self.selected = match (self.find(name), unsaved) {
             (Some(i), _) => i,
@@ -553,6 +639,17 @@ impl<C: Tunable> Tuner<C> {
             (None, None) => 0,
         };
         self.apply_text(current);
+    }
+
+    /// Puts the values profile `i` covers over `onto`'s.
+    fn lay_over(&mut self, i: usize, onto: &mut C) {
+        let profile = &mut self.profiles[i];
+        for field in &self.fields {
+            if profile.covers(field) {
+                let v = field.get(&mut profile.values);
+                field.set(onto, v);
+            }
+        }
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -575,18 +672,20 @@ impl<C: Tunable> Tuner<C> {
             }
             return i;
         }
-        self.profiles.push(Profile { name: name.into(), values, builtin: false, saved: true });
+        self.profiles.push(Profile { name: name.into(), values, builtin: false, saved: true, groups: &[] });
         self.profiles.len() - 1
     }
 
     /// The player changed a value by hand. On a built-in profile that starts
-    /// new refinements; earlier ones that were never saved go.
-    fn edited(&mut self) {
+    /// new refinements; earlier ones that were never saved go. `before` is what
+    /// was current until then: refinements start from it where the profile
+    /// doesn't reach, so loading them back doesn't reset the rest.
+    fn edited(&mut self, mut before: C) {
         self.unsettled = true;
         if !self.profiles[self.selected].builtin {
             return;
         }
-        let from = self.profiles[self.selected].values.clone();
+        self.lay_over(self.selected, &mut before);
         // Built-ins come first, so dropping a player's profile can't move them.
         self.profiles.retain(|p| p.saved);
         let name = loop {
@@ -596,7 +695,7 @@ impl<C: Tunable> Tuner<C> {
                 break name;
             }
         };
-        self.selected = self.add_profile(&name, from);
+        self.selected = self.add_profile(&name, before);
         self.profiles[self.selected].saved = false;
         self.save();
     }
@@ -639,10 +738,11 @@ impl<C: Tunable> Tuner<C> {
         self.save();
     }
 
-    /// Loads the selected profile's values, all or only the pinned ones.
+    /// Loads the values the selected profile covers, all or only the pinned ones.
     fn load(&mut self, only_pinned: bool) {
-        let from = &mut self.profiles[self.selected].values;
-        Self::copy_values(&self.fields, &self.pinned, from, &mut self.current, only_pinned);
+        let mut from = self.current.clone();
+        self.lay_over(self.selected, &mut from);
+        Self::copy_values(&self.fields, &self.pinned, &mut from, &mut self.current, only_pinned);
         self.switched.clear();
         self.unsettled = true;
     }
@@ -678,13 +778,18 @@ impl<C: Tunable> Tuner<C> {
             view_card(ui, self.views, &mut self.view);
         }
         let Self { fields, charts, pinned, current, profiles, selected, active, folded, .. } = self;
+        let (group_blurbs, all_blurbs) = (&self.group_blurbs, self.all_blurbs);
+        let (was_active, view_top) = (*active, ui.clip_rect().top());
+        let before = current.clone();
+        let mut top_card = None;
+        let mut tapped = None;
         let profile = &mut profiles[*selected];
         let mut out = CardOut::default();
         let mut group = "";
         let mut fold_changed = false;
         // Pinned charts lead the widget, where there are no groups to put them in.
         for chart in charts.iter_mut().filter(|c| only_pinned && c.pinned) {
-            out.pin_toggled |= chart_card(ui, chart);
+            out.pin_toggled |= chart_card(ui, chart, false);
         }
         for (i, (field, pin)) in fields.iter().zip(pinned.iter_mut()).enumerate() {
             if only_pinned && !*pin {
@@ -704,22 +809,52 @@ impl<C: Tunable> Tuner<C> {
                     fold_changed = true;
                 }
                 if at.is_none() {
+                    for (_, about) in group_blurbs.iter().filter(|(g, _)| *g == group) {
+                        ui.add_space(-ui.spacing().item_spacing.y);
+                        // In line with the heading's text.
+                        let margin = egui::Margin { left: (1.25 * EM) as i8, ..Default::default() };
+                        egui::Frame::new().inner_margin(margin).show(ui, |ui| blurb(ui, about));
+                    }
                     for chart in charts.iter_mut().filter(|c| c.group == group) {
-                        out.pin_toggled |= chart_card(ui, chart);
+                        out.pin_toggled |= chart_card(ui, chart, true);
                     }
                 }
             }
             if !only_pinned && folded.iter().any(|g| g == group) {
                 continue;
             }
-            let card = card(ui, field, current, &profile.name, &mut profile.values, pin, active);
+            let top = ui.cursor().top();
+            if !only_pinned {
+                if let Some((_, was)) = self.anchor.take_if(|(id, _)| *id == field.id)
+                    && (top - was).abs() > 0.5
+                {
+                    // Scrolls before anything reaches the screen, so the card doesn't jump.
+                    ui.scroll_with_delta_animation(egui::vec2(0.0, was - top), egui::style::ScrollAnimation::none());
+                    ui.ctx().request_discard("a blurb came or went");
+                }
+                if top_card.is_none() && top >= view_top {
+                    top_card = Some((field.id, top));
+                }
+            }
+            let about = !only_pinned && (all_blurbs || *active == Some(field.id));
+            // Where the profile doesn't reach, a card compares with Shipped.
+            let name = if profile.covers(field) { profile.name.as_str() } else { "Shipped" };
+            let card = card(ui, field, current, name, &mut profile.values, pin, active, about);
+            if !only_pinned && *active != was_active && *active == Some(field.id) {
+                tapped = Some((field.id, top));
+            }
             out.pin_toggled |= card.pin_toggled;
             out.edited |= card.edited;
             out.loaded |= card.loaded;
         }
+        if !only_pinned {
+            self.top_card = top_card;
+            // The card tapped before shuts its blurb, which may be above this one.
+            self.anchor = tapped;
+        }
         self.unsettled |= out.loaded;
         if out.edited {
-            self.edited();
+            self.edited(before);
         }
         if out.pin_toggled || fold_changed {
             self.save();
@@ -768,6 +903,7 @@ impl<C: Tunable> Config for Tuner<C> {
     }
 
     fn profiles(&mut self, ui: &mut Ui, row: f32) {
+        let has_blurbs = self.fields.iter().any(|f| !f.about.is_empty());
         let now = ui.input(|i| i.time);
         let width = ui.available_width();
         let half = [(width - ui.spacing().item_spacing.x) / 2.0, row];
@@ -775,14 +911,36 @@ impl<C: Tunable> Config for Tuner<C> {
         let (name, builtin, saved) = (name.clone(), *builtin, *saved);
 
         ui.horizontal(|ui| {
+            let mut sizes = [half; 2];
+            if has_blurbs {
+                // As wide as it needs; the buttons share the rest, in smaller
+                // text where a narrow phone leaves them too little.
+                ui.spacing_mut().icon_spacing = 4.0;
+                let text = RichText::new("All blurbs").small();
+                let check = ui.spacing().icon_width + ui.spacing().icon_spacing + text_width(ui, &text).ceil();
+                let left = width - check - 2.0 * ui.spacing().item_spacing.x;
+                let pad = 2.0 * ui.spacing().button_padding.x;
+                let needs = ["Device default", "Copy values"].map(|t| text_width(ui, &t.into()).ceil() + pad);
+                if needs[0] + needs[1] > left {
+                    ui.style_mut().override_text_style = Some(egui::TextStyle::Small);
+                    sizes = [[left / 2.0, row]; 2];
+                } else {
+                    let first = needs[0].max(left / 2.0);
+                    sizes = [[first, row], [left - first, row]];
+                }
+                if ui.add_sized([check, row], egui::Checkbox::new(&mut self.all_blurbs, text)).changed() {
+                    self.anchor = self.top_card;
+                    self.save();
+                }
+            }
             let is_startup = self.startup.as_deref() == Some(name.as_str());
-            let default = egui::Button::new("Device default").selected(is_startup).min_size(half.into());
+            let default = egui::Button::new("Device default").selected(is_startup).min_size(sizes[0].into());
             // Unsaved refinements may be gone by the next visit.
             if ui.add_enabled(saved, default).clicked() {
                 self.startup = (!is_startup).then(|| name.clone());
                 self.save();
             }
-            if self.button(ui, "Copy values", "Copied", half, true) {
+            if self.button(ui, "Copy values", "Copied", sizes[1], true) {
                 let text = self.to_text();
                 ui.ctx().copy_text(text);
                 self.flash = Some(("Copied", now));
@@ -810,6 +968,11 @@ impl<C: Tunable> Config for Tuner<C> {
                         text += " · device default";
                     }
                     ui.selectable_value(&mut pick, i, text);
+                    let about = if p.builtin { C::about_profile(&p.name) } else { "" };
+                    if !about.is_empty() {
+                        let margin = egui::Margin { left: ui.spacing().button_padding.x as i8, ..Default::default() };
+                        egui::Frame::new().inner_margin(margin).show(ui, |ui| blurb(ui, about));
+                    }
                 }
                 ui.separator();
                 new = ui.selectable_label(false, "New profile…").clicked();
@@ -912,10 +1075,17 @@ fn heading(ui: &mut Ui, group: &str, hidden: Option<usize>) -> egui::Response {
     response
 }
 
+/// A blurb: small, dim and wrapped, close under what it describes.
+fn blurb(ui: &mut Ui, text: &str) {
+    ui.add_space(-0.5 * ui.spacing().item_spacing.y);
+    ui.add(egui::Label::new(RichText::new(text).small().color(dim())).wrap());
+}
+
 /// One parameter card: label, then the current value, the selected profile's
 /// value in brackets (tap to use it) and the pin; the control, with its range.
 /// Tapping it makes it the active card, whose slider answers and whose value
-/// can be tapped to type one.
+/// can be tapped to type one. With `about`, the field's blurb shows too.
+#[allow(clippy::too_many_arguments)]
 fn card<C>(
     ui: &mut Ui,
     field: &Field<C>,
@@ -924,6 +1094,7 @@ fn card<C>(
     values: &mut C,
     pinned: &mut bool,
     active: &mut Option<&'static str>,
+    about: bool,
 ) -> CardOut {
     let mut out = CardOut::default();
     let live = *active == Some(field.id);
@@ -995,6 +1166,9 @@ fn card<C>(
             if !one_row {
                 ui.horizontal_wrapped(|ui| values(ui, false));
             }
+            if about && !field.about.is_empty() {
+                blurb(ui, field.about);
+            }
             out.pin_toggled = pin_toggled;
             out.edited = controls(ui, field, current, theirs, live);
         });
@@ -1027,13 +1201,14 @@ fn view_card(ui: &mut Ui, views: &[&str], view: &mut usize) {
 }
 
 /// A chart's card: the label and the pin, then the bars, then the parts.
+/// A chart can't be active, so with `about` its blurb always shows.
 /// True if the pin was tapped.
-fn chart_card(ui: &mut Ui, card: &mut ChartCard) -> bool {
+fn chart_card(ui: &mut Ui, card: &mut ChartCard, about: bool) -> bool {
     let mut pin_toggled = false;
     let frame = egui::Frame::new().fill(card_fill()).corner_radius(10.0);
     frame.inner_margin(egui::Margin::symmetric(10, 8)).show(ui, |ui| {
         ui.set_width(ui.available_width());
-        let ChartCard { label, chart, pinned, .. } = card;
+        let ChartCard { label, chart, pinned, about: text, .. } = card;
         ui.horizontal(|ui| {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 if pin_button(ui, *pinned).clicked() {
@@ -1050,6 +1225,9 @@ fn chart_card(ui: &mut Ui, card: &mut ChartCard) -> bool {
                 });
             });
         });
+        if about && !text.is_empty() {
+            blurb(ui, text);
+        }
         bars(ui, &chart.bars);
         parts(ui, &chart.parts);
     });
@@ -1375,6 +1553,87 @@ mod tests {
     }
 
     #[test]
+    fn about_describes_what_came_just_before_it() {
+        let mut s = Schema::<Config> {
+            fields: Vec::new(),
+            charts: Vec::new(),
+            views: &[],
+            group: "General",
+            group_blurbs: Vec::new(),
+            last: Last::Group,
+        };
+        s.group("Motion").about("group").chart("odds", "Odds").about("chart");
+        s.float("speed", "Speed", "", 0.0..=1.0, 0.1, |c| &mut c.speed).about("field");
+        s.toggle("gravity", "Gravity", |c| &mut c.gravity);
+        assert_eq!(s.group_blurbs, [("Motion", "group")]);
+        assert_eq!(s.charts[0].about, "chart");
+        assert_eq!([s.fields[0].about, s.fields[1].about], ["field", ""]);
+    }
+
+    /// A look and a simulation, each with a profile that covers only itself.
+    #[derive(Clone, Debug, PartialEq, Default)]
+    struct Halves {
+        glow: f32,
+        drag: f32,
+    }
+
+    impl Tunable for Halves {
+        const KEY: &'static str = "test-halves";
+        fn schema(s: &mut Schema<Self>) {
+            s.group("Look").float("glow", "Glow", "", 0.0..=9.0, 1.0, |c| &mut c.glow);
+            s.group("Sim").float("drag", "Drag", "", 0.0..=9.0, 1.0, |c| &mut c.drag);
+        }
+        fn presets() -> Vec<(&'static str, Self)> {
+            vec![("Bright", Self { glow: 5.0, drag: 8.0 }), ("Thick", Self { glow: 0.0, drag: 6.0 })]
+        }
+        fn profile_groups(name: &str) -> &'static [&'static str] {
+            match name {
+                "Bright" => &["Look"],
+                "Thick" => &["Sim"],
+                _ => &[],
+            }
+        }
+    }
+
+    #[test]
+    fn a_partial_profile_loads_only_its_groups() {
+        let mut t = Tuner::<Halves>::unsaved();
+        for name in ["Bright", "Thick"] {
+            t.selected = t.find(name).unwrap();
+            t.load(false);
+        }
+        assert_eq!(t.current, Halves { glow: 5.0, drag: 6.0 }, "one of each, and neither undid the other");
+        assert_eq!(t.profiles[1].values.drag, 0.0, "outside its groups it holds Shipped's values");
+        t.selected = 0;
+        t.load(false);
+        assert_eq!(t.current, Halves::default(), "Shipped covers everything");
+    }
+
+    #[test]
+    fn refining_a_partial_profile_keeps_the_rest_as_it_was() {
+        let mut t = Tuner::<Halves>::unsaved();
+        t.current = Halves { glow: 5.0, drag: 3.0 };
+        t.selected = 1;
+        let before = t.current.clone();
+        t.current.glow = 7.0;
+        t.edited(before);
+        assert_eq!(t.profiles[t.selected].name, "refinements 1");
+        t.load(false);
+        assert_eq!(t.current, Halves { glow: 5.0, drag: 3.0 });
+    }
+
+    #[test]
+    fn a_partial_device_default_keeps_the_rest_as_it_was() {
+        let mut t = Tuner::<Halves>::unsaved();
+        t.current = Halves { glow: 1.0, drag: 3.0 };
+        let session = t.session_text("b1");
+        let mut next = Tuner::<Halves>::unsaved();
+        next.startup = Some("Bright".into());
+        next.start(Some(&session), "b1", true);
+        assert_eq!(next.current, Halves { glow: 5.0, drag: 3.0 });
+    }
+
+    #[test]
     fn copied_floats_carry_no_f32_noise() {
         let mut t = Tuner::<Config>::unsaved();
         t.current.speed = 0.82;
@@ -1408,6 +1667,7 @@ mod tests {
         t.pinned[3] = true;
         t.startup = Some("Mine".into());
         t.refinements = 7;
+        t.all_blurbs = true;
         let text = t.store_text();
         assert!(!text.contains("[profile Shipped]"), "built-ins aren't saved");
 
@@ -1416,6 +1676,7 @@ mod tests {
         assert_eq!(back.pinned, vec![true, false, false, true]);
         assert_eq!(back.startup.as_deref(), Some("Mine"));
         assert_eq!(back.refinements, 7);
+        assert!(back.all_blurbs);
         assert_eq!(
             back.profiles.iter().map(|p| p.name.as_str()).collect::<Vec<_>>(),
             ["Shipped", "Fast", "Mine", "Other"]
@@ -1460,8 +1721,9 @@ mod tests {
 
     /// Sets the speed as a hand on its slider would.
     fn edit(t: &mut Tuner<Config>, speed: f32) {
+        let before = t.current.clone();
         t.current.speed = speed;
-        t.edited();
+        t.edited(before);
     }
 
     /// The next load of the page, with what this one kept.
