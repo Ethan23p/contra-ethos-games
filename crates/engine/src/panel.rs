@@ -726,6 +726,22 @@ pub(super) mod tests {
     }
 
     #[test]
+    fn the_profiles_value_answers_only_on_the_selected_card() {
+        let mut rig = Rig::new();
+        rig.game.tuner.current.a = 4.0;
+        let at = rig.button();
+        rig.tap(at);
+        rig.frame(vec![]);
+        let bracket = rig.find("(0.0)").unwrap().center();
+        rig.tap(bracket);
+        assert_eq!(rig.game.tuner.current.a, 4.0, "the first tap only selects the card");
+        let moved = rig.find("(0.0)").unwrap().center() - bracket;
+        assert!(moved.length() < 1.0, "and nothing moves under the finger: {moved:?}");
+        rig.tap(bracket);
+        assert_eq!(rig.game.tuner.current.a, 0.0);
+    }
+
+    #[test]
     fn holding_plus_repeats() {
         let mut rig = Rig::new();
         let at = rig.button();
