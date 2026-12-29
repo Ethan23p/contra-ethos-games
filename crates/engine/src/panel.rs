@@ -420,11 +420,37 @@ pub(super) mod tests {
         }
     }
 
-    pub(super) struct Game {
-        pub tuner: Tuner<Knobs>,
+    /// Knobs with blurbs, a long one among them.
+    #[derive(Clone, Default)]
+    pub(super) struct Described(Knobs);
+
+    impl Tunable for Described {
+        const KEY: &'static str = "panel-blurbs-test";
+        fn schema(s: &mut Schema<Self>) {
+            s.group("Motion").about("How packets move through the cells, and what moving costs them.");
+            s.float("a", "Drag", "", 0.0..=10.0, 0.5, |k| &mut k.0.a)
+                .about("Simulation. The share of momentum that moving costs.");
+            s.int("b", "Gravity", "", 0..=9, |k| &mut k.0.b).about(
+                "Simulation. What each packet gains downward every phase. This one runs long on purpose, to see that \
+                 a blurb of several lines wraps and stretches its card instead of being cut off or pushing past the \
+                 edge of the panel.",
+            );
+            s.toggle("c", "No blurb", |k| &mut k.0.c);
+            s.group("Look").steps("e", "Density", DENSITY, |k| &mut k.0.e).about("Look. How fine the field is drawn.");
+        }
+        fn presets() -> Vec<(&'static str, Self)> {
+            vec![("Floaty", Self::default())]
+        }
+        fn about_profile(name: &str) -> &'static str {
+            if name == "Floaty" { "Low gravity and little drag, to watch single packets." } else { "" }
+        }
     }
 
-    impl App for Game {
+    pub(super) struct Game<C: Tunable = Knobs> {
+        pub tuner: Tuner<C>,
+    }
+
+    impl<C: Tunable> App for Game<C> {
         fn frame(&mut self, _: &Frame, _: &mut Shapes) {}
         fn config(&mut self) -> Option<&mut dyn crate::tune::Config> {
             Some(&mut self.tuner)
@@ -432,10 +458,10 @@ pub(super) mod tests {
     }
 
     /// Drives the overlay through egui alone, a frame per call.
-    struct Rig {
+    struct Rig<C: Tunable = Knobs> {
         ctx: Context,
         panel: Panel,
-        game: Game,
+        game: Game<C>,
         time: f64,
         size: egui::Vec2,
     }
@@ -445,6 +471,12 @@ pub(super) mod tests {
             Self::sized(vec2(390.0, 800.0))
         }
 
+        fn press(pos: Pos2, pressed: bool) -> Event {
+            Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }
+        }
+    }
+
+    impl<C: Tunable> Rig<C> {
         fn sized(size: egui::Vec2) -> Self {
             let ctx = Context::default();
             Panel::style(&ctx);
@@ -469,16 +501,24 @@ pub(super) mod tests {
             out
         }
 
-        fn press(pos: Pos2, pressed: bool) -> Event {
-            Event::PointerButton { pos, button: PointerButton::Primary, pressed, modifiers: Default::default() }
-        }
-
         /// A tap spread over frames, as a finger makes it.
         fn tap(&mut self, pos: Pos2) {
-            self.frame(vec![Event::PointerMoved(pos), Self::press(pos, true)]);
+            self.frame(vec![Event::PointerMoved(pos), Rig::press(pos, true)]);
             self.frame(vec![]);
-            self.frame(vec![Self::press(pos, false), Event::PointerGone]);
+            self.frame(vec![Rig::press(pos, false), Event::PointerGone]);
             self.frame(vec![]);
+        }
+
+        /// Where `text` is drawn, if it is.
+        fn find(&mut self, text: &str) -> Option<Rect> {
+            fn look(shape: &egui::Shape, text: &str) -> Option<Rect> {
+                match shape {
+                    egui::Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect()),
+                    egui::Shape::Vec(v) => v.iter().find_map(|s| look(s, text)),
+                    _ => None,
+                }
+            }
+            self.frame(vec![]).shapes.iter().find_map(|s| look(&s.shape, text))
         }
 
         fn takes(&self, pos: Pos2) -> bool {
@@ -551,7 +591,7 @@ pub(super) mod tests {
 
     #[test]
     fn the_overlay_takes_presses_on_itself_and_no_others() {
-        let mut rig = Rig::sized(vec2(1200.0, 800.0));
+        let mut rig = Rig::<Knobs>::sized(vec2(1200.0, 800.0));
         let button = rig.button();
         assert!(rig.takes(button));
         assert!(!rig.takes(Pos2::new(1000.0, 300.0)), "shut, the game has the screen");
@@ -611,6 +651,80 @@ pub(super) mod tests {
         assert_eq!(rig.game.tuner.current.a, 0.5);
     }
 
+    const DRAG: &str = "Simulation. The share of momentum that moving costs.";
+    const DENSITY_BLURB: &str = "Look. How fine the field is drawn.";
+    const GROUP_BLURB: &str = "How packets move through the cells, and what moving costs them.";
+
+    fn described(size: egui::Vec2) -> Rig<Described> {
+        let mut rig = Rig::sized(size);
+        let at = rig.button();
+        rig.tap(at);
+        rig.frame(vec![]);
+        rig
+    }
+
+    #[test]
+    fn a_blurb_shows_on_the_selected_card_or_on_all() {
+        let mut rig = described(vec2(390.0, 800.0));
+        assert!(rig.find(GROUP_BLURB).is_some(), "a group's always shows");
+        assert!(rig.find(DRAG).is_none(), "nothing is selected yet");
+        let at = rig.find("Drag").unwrap().center();
+        rig.tap(at);
+        assert!(rig.find(DRAG).is_some());
+        assert!(rig.find(DENSITY_BLURB).is_none());
+        let at = rig.find("All blurbs").unwrap().center();
+        rig.tap(at);
+        assert!(rig.find(DRAG).is_some());
+        assert!(rig.find(DENSITY_BLURB).is_some());
+        // Folding the group takes its blurb along.
+        let at = rig.find("MOTION").unwrap().center();
+        rig.tap(at);
+        assert!(rig.find(GROUP_BLURB).is_none());
+    }
+
+    #[test]
+    fn a_tapped_card_stays_put_as_the_last_blurb_shuts() {
+        // Short enough that the cards scroll.
+        let mut rig = described(vec2(390.0, 520.0));
+        let at = rig.find("Gravity").unwrap().center();
+        rig.tap(at);
+        let wheel = Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0.0, -200.0),
+            phase: egui::TouchPhase::Move,
+            source: egui::MouseWheelSource::Unknown,
+            modifiers: Default::default(),
+        };
+        rig.frame(vec![Event::PointerMoved(Pos2::new(195.0, 150.0)), wheel]);
+        for _ in 0..60 {
+            rig.frame(vec![]);
+        }
+        let before = rig.find("No blurb").unwrap();
+        rig.tap(before.center());
+        let after = rig.find("No blurb").unwrap();
+        assert!((after.top() - before.top()).abs() < 1.0, "{before:?} to {after:?}");
+    }
+
+    #[test]
+    fn the_checkbox_needs_blurbs_and_everything_fits_a_phone() {
+        let mut plain = Rig::new();
+        let at = plain.button();
+        plain.tap(at);
+        assert!(plain.find("All blurbs").is_none());
+
+        let mut rig = described(vec2(360.0, 740.0));
+        let at = rig.find("All blurbs").unwrap().center();
+        rig.tap(at);
+        for clipped in &rig.frame(vec![]).shapes {
+            let r = clipped.shape.visual_bounding_rect();
+            if r.is_positive() {
+                assert!(r.left() >= -0.5 && r.right() <= 360.5, "drawn off screen: {r:?}");
+            }
+        }
+        let (copy, button) = (rig.find("Copy values").unwrap(), rig.button());
+        assert!(copy.right() < button.x - BUTTON * 0.5, "clear of the panel's button");
+    }
+
     #[test]
     fn holding_plus_repeats() {
         let mut rig = Rig::new();
@@ -661,12 +775,12 @@ pub(super) mod tests {
     }
 }
 
-/// Renders the open panel as a phone shows it, to look at:
+/// Renders the open panel (BLURBS=1: one whose options have blurbs) as a phone shows it, to look at:
 /// `cargo test -p engine --lib snapshot_phone_panel -- --ignored` writes
 /// `target/panel/phone.png`.
 #[cfg(all(test, not(target_arch = "wasm32")))]
 mod snapshot_test {
-    use super::tests::Game;
+    use super::tests::{Described, Game};
     use crate::tune::Tuner;
 
     #[test]
@@ -675,10 +789,15 @@ mod snapshot_test {
         // SIZE=1280x800 renders another screen.
         let size = std::env::var("SIZE").unwrap_or("390x844".into());
         let (w, h) = size.split_once('x').expect("SIZE=WxH");
-        let mut game = Game { tuner: Tuner::unsaved() };
-        game.tuner.current.e = 3;
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/panel");
         std::fs::create_dir_all(&dir).unwrap();
+        if std::env::var("BLURBS").is_ok() {
+            let mut game = Game::<Described> { tuner: Tuner::unsaved() };
+            super::snapshot(&mut game, (w.parse().unwrap(), h.parse().unwrap()), true, &dir.join("blurbs.png"));
+            return;
+        }
+        let mut game = Game::<super::tests::Knobs> { tuner: Tuner::unsaved() };
+        game.tuner.current.e = 3;
         super::snapshot(&mut game, (w.parse().unwrap(), h.parse().unwrap()), true, &dir.join("phone.png"));
     }
 }

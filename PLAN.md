@@ -58,6 +58,7 @@ Why it's split this way:
 - [x] Layout standard: `engine::Screen` anchors and units; the dice score band is anchored to the top in ems with the play area fitted below; the panel is sized in ems; the pinned widget is compact rows at the top for dice (`App::config_widget_top`).
 - [x] Phone check of the Phase 1 sandbox: tap, drag, hold, panel, Copy values. Ethan's tuned gravity (420) is now the sandbox default.
 - [x] Config panel v3 (Ethan's 2026-12-21 list): one column holding everything, no veil, touches outside it reach the game; a global section (palette, profiles, the button) in the bottom fifth; refinements, values kept across reloads, reset to Shipped by a new build (`panel.rs`, `tune.rs`).
+- [x] Blurbs in the config panel (Ethan, 2026-12-29): `Schema::about` for fields, charts and groups, `Tunable::about_profile` for built-in profiles, and an "All blurbs" checkbox beside the panel's buttons. First for the sand game; Dice and Blob get theirs with Ethan's next config pass.
 - [x] Slider pass (Ethan, 2026-12-21): our own slider (`slider.rs`), live only on the selected card; round units, notches, log scale for wide ranges, repeat while held, the profile's value marked on the track; typed values, foldable groups, rename and delete for profiles.
 - [x] Blob Merge keeps a best score (Ethan, 2026-12-27): under the pool top left, on the game-over screen, and "Reset best" in its panel.
 - [x] "Reset best" beside "New game" in the Dice panel (Ethan, 2026-12-27): asks first, and resets only the mode in play.
@@ -130,7 +131,6 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 ## Next
 
 - [ ] Ethan's phone pass on config panel v3, and his call on what "Device default" does (now: a fresh visit starts from it, a new build still starts from Shipped).
-- [ ] Bring config panel v3 to the sand game by moving falling-entropy-engine's engine pin.
 - [ ] Ethan's look at the select screen's halftone on his phone; its tunables show in the config panel with Dev mode on.
 - [ ] Palette system: step 4b, tune Chasm on Ethan's phone (pins from the panel go into `palettes/chasm.tags`). Then step 5: record the palette system in both spec docs and leave falling-entropy-engine a written scaffold.
 - [ ] Ethan's phone pass on the overflow warning, saved games, the menu, Dev mode, both openings, group novas, difficulty and the three new colours.
@@ -234,3 +234,4 @@ None right now.
 | 2026-12-27 | Blob's playfield (`apps/blob/src/stage.rs`) is split from the app, and the implementation zoo runs one per card. The view isn't a tunable, so no profile or "Copy values" holds it, and each visit starts on Play; the game in progress waits. | Ethan asked for honest loops of the effects in the engine: the same code draws both, and only the starting conditions are staged. |
 | 2026-12-27 | The zoo has one section per animation with toggles that edit the config, replacing a card per effect. Off sets a value to 0; on brings back what it was, else the selected profile's value, else In-dev's. A tap starts that section's loop over. | Ethan: disable all, then switch on one effect or several, is the intuitive way to compare, and being the config's own values, profiles work with them. |
 | 2026-12-27 | Blob ships part of the flair: freeze frames (0.32 s nova, 0.2 s exclusion), both shakes, 40 droplets for each, the cross-out, shards and the value's name. The nova's flash is off and stays in In-dev with dim, glow, rays, glints and the exclusion's flash. The nova's droplets take the blob's colour instead of gold. Zoo loops are 4.5 s. | Ethan's values from comparing in the zoo. |
+| 2026-12-29 | Blurbs show on the selected card only, with one checkbox to show them all; a group's always shows while it's open. The card just tapped keeps its place on screen when the one before it shuts its blurb. | Ethan's call: keep the panel compact, especially vertically, and flexible rather than limited, so a long blurb wraps and stretches its card. |
