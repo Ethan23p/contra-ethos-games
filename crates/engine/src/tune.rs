@@ -47,6 +47,11 @@ pub trait Tunable: Clone + Default + 'static {
     fn about_profile(_name: &str) -> &'static str {
         ""
     }
+    /// The groups the built-in profile `name` covers; empty for all of them.
+    /// Loading it leaves every other group as the player has it.
+    fn profile_groups(_name: &str) -> &'static [&'static str] {
+        &[]
+    }
 }
 
 pub enum Control<C> {
@@ -289,6 +294,15 @@ pub struct Profile<C> {
     pub builtin: bool,
     /// False for refinements not saved yet; their values are what they started from.
     pub saved: bool,
+    /// The groups it covers, all if empty; see [`Tunable::profile_groups`].
+    /// Outside them a built-in profile holds Shipped's values.
+    groups: &'static [&'static str],
+}
+
+impl<C> Profile<C> {
+    fn covers(&self, field: &Field<C>) -> bool {
+        self.groups.is_empty() || self.groups.contains(&field.group)
+    }
 }
 
 /// What the runner's panel needs from a game's tuner, whatever its config type.
@@ -378,9 +392,21 @@ impl<C: Tunable> Tuner<C> {
             last: Last::Group,
         };
         C::schema(&mut schema);
-        let mut profiles = vec![Profile { name: "Shipped".into(), values: C::default(), builtin: true, saved: true }];
+        let shipped = Profile { name: "Shipped".into(), values: C::default(), builtin: true, saved: true, groups: &[] };
+        let mut profiles = vec![shipped];
         for (name, values) in C::presets() {
-            profiles.push(Profile { name: name.into(), values, builtin: true, saved: true });
+            let groups = C::profile_groups(name);
+            for group in groups {
+                debug_assert!(schema.fields.iter().any(|f| f.group == *group), "{name} covers no such group: {group}");
+            }
+            let mut profile = Profile { name: name.into(), values, builtin: true, saved: true, groups };
+            for field in &schema.fields {
+                if !profile.covers(field) {
+                    let v = field.get(&mut C::default());
+                    field.set(&mut profile.values, v);
+                }
+            }
+            profiles.push(profile);
         }
         Self {
             current: C::default(),
@@ -442,6 +468,7 @@ impl<C: Tunable> Tuner<C> {
     /// wasn't on before, to the selected profile's value, or else `spare`'s.
     pub fn switch(&mut self, ids: &[&str], on: bool, spare: &C) {
         let mut spare = spare.clone();
+        let before = self.current.clone();
         let mut changed = false;
         for id in ids {
             let i = self.index(id);
@@ -463,7 +490,7 @@ impl<C: Tunable> Tuner<C> {
             changed = true;
         }
         if changed {
-            self.edited();
+            self.edited(before);
         }
     }
 
@@ -593,12 +620,13 @@ impl<C: Tunable> Tuner<C> {
         if line("build") != Some(build) {
             return;
         }
+        let (current, unsaved) = rest.split_once("[unsaved]\n").map_or((rest, None), |(c, u)| (c, Some(u)));
         if new_visit && let Some(i) = self.startup.as_deref().and_then(|name| self.find(name)) {
             self.selected = i;
-            self.current = self.profiles[i].values.clone();
+            self.apply_text(current);
+            self.load(false);
             return;
         }
-        let (current, unsaved) = rest.split_once("[unsaved]\n").map_or((rest, None), |(c, u)| (c, Some(u)));
         let name = line("selected").unwrap_or_default();
         self.selected = match (self.find(name), unsaved) {
             (Some(i), _) => i,
@@ -611,6 +639,17 @@ impl<C: Tunable> Tuner<C> {
             (None, None) => 0,
         };
         self.apply_text(current);
+    }
+
+    /// Puts the values profile `i` covers over `onto`'s.
+    fn lay_over(&mut self, i: usize, onto: &mut C) {
+        let profile = &mut self.profiles[i];
+        for field in &self.fields {
+            if profile.covers(field) {
+                let v = field.get(&mut profile.values);
+                field.set(onto, v);
+            }
+        }
     }
 
     fn find(&self, name: &str) -> Option<usize> {
@@ -633,18 +672,20 @@ impl<C: Tunable> Tuner<C> {
             }
             return i;
         }
-        self.profiles.push(Profile { name: name.into(), values, builtin: false, saved: true });
+        self.profiles.push(Profile { name: name.into(), values, builtin: false, saved: true, groups: &[] });
         self.profiles.len() - 1
     }
 
     /// The player changed a value by hand. On a built-in profile that starts
-    /// new refinements; earlier ones that were never saved go.
-    fn edited(&mut self) {
+    /// new refinements; earlier ones that were never saved go. `before` is what
+    /// was current until then: refinements start from it where the profile
+    /// doesn't reach, so loading them back doesn't reset the rest.
+    fn edited(&mut self, mut before: C) {
         self.unsettled = true;
         if !self.profiles[self.selected].builtin {
             return;
         }
-        let from = self.profiles[self.selected].values.clone();
+        self.lay_over(self.selected, &mut before);
         // Built-ins come first, so dropping a player's profile can't move them.
         self.profiles.retain(|p| p.saved);
         let name = loop {
@@ -654,7 +695,7 @@ impl<C: Tunable> Tuner<C> {
                 break name;
             }
         };
-        self.selected = self.add_profile(&name, from);
+        self.selected = self.add_profile(&name, before);
         self.profiles[self.selected].saved = false;
         self.save();
     }
@@ -697,10 +738,11 @@ impl<C: Tunable> Tuner<C> {
         self.save();
     }
 
-    /// Loads the selected profile's values, all or only the pinned ones.
+    /// Loads the values the selected profile covers, all or only the pinned ones.
     fn load(&mut self, only_pinned: bool) {
-        let from = &mut self.profiles[self.selected].values;
-        Self::copy_values(&self.fields, &self.pinned, from, &mut self.current, only_pinned);
+        let mut from = self.current.clone();
+        self.lay_over(self.selected, &mut from);
+        Self::copy_values(&self.fields, &self.pinned, &mut from, &mut self.current, only_pinned);
         self.switched.clear();
         self.unsettled = true;
     }
@@ -738,6 +780,7 @@ impl<C: Tunable> Tuner<C> {
         let Self { fields, charts, pinned, current, profiles, selected, active, folded, .. } = self;
         let (group_blurbs, all_blurbs) = (&self.group_blurbs, self.all_blurbs);
         let (was_active, view_top) = (*active, ui.clip_rect().top());
+        let before = current.clone();
         let mut top_card = None;
         let mut tapped = None;
         let profile = &mut profiles[*selected];
@@ -794,7 +837,9 @@ impl<C: Tunable> Tuner<C> {
                 }
             }
             let about = !only_pinned && (all_blurbs || *active == Some(field.id));
-            let card = card(ui, field, current, &profile.name, &mut profile.values, pin, active, about);
+            // Where the profile doesn't reach, a card compares with Shipped.
+            let name = if profile.covers(field) { profile.name.as_str() } else { "Shipped" };
+            let card = card(ui, field, current, name, &mut profile.values, pin, active, about);
             if !only_pinned && *active != was_active && *active == Some(field.id) {
                 tapped = Some((field.id, top));
             }
@@ -809,7 +854,7 @@ impl<C: Tunable> Tuner<C> {
         }
         self.unsettled |= out.loaded;
         if out.edited {
-            self.edited();
+            self.edited(before);
         }
         if out.pin_toggled || fold_changed {
             self.save();
@@ -1525,6 +1570,69 @@ mod tests {
         assert_eq!([s.fields[0].about, s.fields[1].about], ["field", ""]);
     }
 
+    /// A look and a simulation, each with a profile that covers only itself.
+    #[derive(Clone, Debug, PartialEq, Default)]
+    struct Halves {
+        glow: f32,
+        drag: f32,
+    }
+
+    impl Tunable for Halves {
+        const KEY: &'static str = "test-halves";
+        fn schema(s: &mut Schema<Self>) {
+            s.group("Look").float("glow", "Glow", "", 0.0..=9.0, 1.0, |c| &mut c.glow);
+            s.group("Sim").float("drag", "Drag", "", 0.0..=9.0, 1.0, |c| &mut c.drag);
+        }
+        fn presets() -> Vec<(&'static str, Self)> {
+            vec![("Bright", Self { glow: 5.0, drag: 8.0 }), ("Thick", Self { glow: 0.0, drag: 6.0 })]
+        }
+        fn profile_groups(name: &str) -> &'static [&'static str] {
+            match name {
+                "Bright" => &["Look"],
+                "Thick" => &["Sim"],
+                _ => &[],
+            }
+        }
+    }
+
+    #[test]
+    fn a_partial_profile_loads_only_its_groups() {
+        let mut t = Tuner::<Halves>::unsaved();
+        for name in ["Bright", "Thick"] {
+            t.selected = t.find(name).unwrap();
+            t.load(false);
+        }
+        assert_eq!(t.current, Halves { glow: 5.0, drag: 6.0 }, "one of each, and neither undid the other");
+        assert_eq!(t.profiles[1].values.drag, 0.0, "outside its groups it holds Shipped's values");
+        t.selected = 0;
+        t.load(false);
+        assert_eq!(t.current, Halves::default(), "Shipped covers everything");
+    }
+
+    #[test]
+    fn refining_a_partial_profile_keeps_the_rest_as_it_was() {
+        let mut t = Tuner::<Halves>::unsaved();
+        t.current = Halves { glow: 5.0, drag: 3.0 };
+        t.selected = 1;
+        let before = t.current.clone();
+        t.current.glow = 7.0;
+        t.edited(before);
+        assert_eq!(t.profiles[t.selected].name, "refinements 1");
+        t.load(false);
+        assert_eq!(t.current, Halves { glow: 5.0, drag: 3.0 });
+    }
+
+    #[test]
+    fn a_partial_device_default_keeps_the_rest_as_it_was() {
+        let mut t = Tuner::<Halves>::unsaved();
+        t.current = Halves { glow: 1.0, drag: 3.0 };
+        let session = t.session_text("b1");
+        let mut next = Tuner::<Halves>::unsaved();
+        next.startup = Some("Bright".into());
+        next.start(Some(&session), "b1", true);
+        assert_eq!(next.current, Halves { glow: 5.0, drag: 3.0 });
+    }
+
     #[test]
     fn copied_floats_carry_no_f32_noise() {
         let mut t = Tuner::<Config>::unsaved();
@@ -1613,8 +1721,9 @@ mod tests {
 
     /// Sets the speed as a hand on its slider would.
     fn edit(t: &mut Tuner<Config>, speed: f32) {
+        let before = t.current.clone();
         t.current.speed = speed;
-        t.edited();
+        t.edited(before);
     }
 
     /// The next load of the page, with what this one kept.

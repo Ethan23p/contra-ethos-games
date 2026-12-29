@@ -59,6 +59,7 @@ Why it's split this way:
 - [x] Phone check of the Phase 1 sandbox: tap, drag, hold, panel, Copy values. Ethan's tuned gravity (420) is now the sandbox default.
 - [x] Config panel v3 (Ethan's 2026-12-21 list): one column holding everything, no veil, touches outside it reach the game; a global section (palette, profiles, the button) in the bottom fifth; refinements, values kept across reloads, reset to Shipped by a new build (`panel.rs`, `tune.rs`).
 - [x] Blurbs in the config panel (Ethan, 2026-12-29): `Schema::about` for fields, charts and groups, `Tunable::about_profile` for built-in profiles, and an "All blurbs" checkbox beside the panel's buttons. First for the sand game; Dice and Blob get theirs with Ethan's next config pass.
+- [x] Partial built-in profiles (for the sand game, 2026-12-29): `Tunable::profile_groups` names the groups a profile covers, and loading it leaves the rest as the player has it.
 - [x] Slider pass (Ethan, 2026-12-21): our own slider (`slider.rs`), live only on the selected card; round units, notches, log scale for wide ranges, repeat while held, the profile's value marked on the track; typed values, foldable groups, rename and delete for profiles.
 - [x] Blob Merge keeps a best score (Ethan, 2026-12-27): under the pool top left, on the game-over screen, and "Reset best" in its panel.
 - [x] "Reset best" beside "New game" in the Dice panel (Ethan, 2026-12-27): asks first, and resets only the mode in play.
