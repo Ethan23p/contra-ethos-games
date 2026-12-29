@@ -1082,9 +1082,9 @@ fn blurb(ui: &mut Ui, text: &str) {
 }
 
 /// One parameter card: label, then the current value, the selected profile's
-/// value in brackets (tap to use it) and the pin; the control, with its range.
-/// Tapping it makes it the active card, whose slider answers and whose value
-/// can be tapped to type one. With `about`, the field's blurb shows too.
+/// value in brackets and the pin; the control, with its range.
+/// Tapping it makes it the active card, whose slider answers, whose value
+/// can be tapped to type one and whose bracket can be tapped to use it. With `about`, the field's blurb shows too.
 #[allow(clippy::too_many_arguments)]
 fn card<C>(
     ui: &mut Ui,
@@ -1113,14 +1113,16 @@ fn card<C>(
             // Drawn in the layout's direction: value, then bracket.
             let mut values = |ui: &mut Ui, right_to_left: bool| {
                 let mut bracket_ui = |ui: &mut Ui| {
-                    if differs {
+                    if differs && live {
                         let tip = format!("The value in {profile}. Tap to use it.");
                         if ui.add(egui::Button::new(bracket.clone()).frame(false)).on_hover_text(tip).clicked() {
                             field.set(current, theirs);
                             out.loaded = true;
                         }
                     } else {
-                        ui.label(bracket.clone()).on_hover_text(format!("Same as {profile}."));
+                        let tip =
+                            if differs { format!("The value in {profile}.") } else { format!("Same as {profile}.") };
+                        ui.label(bracket.clone()).on_hover_text(tip);
                     }
                 };
                 let mut value_ui = |ui: &mut Ui| {

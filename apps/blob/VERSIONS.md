@@ -2,6 +2,7 @@
 
 Newest first; the top line is the version the game shows. How the numbers work is in CLAUDE.md, under Versions.
 
+- 1.2.3 (2026-12-28): Config panel: the profile's value in brackets answers only on the selected card, so scrolling can't change a value.
 - 1.2.2 (2026-12-28): The next blob waits beside the launcher, smaller, and rolls into place when you launch.
 - 1.2.1 (2026-12-28): Points appear further out from the centre than the blobs that scored them, and the nova and exclusion texts sit higher, so neither covers the blobs.
 - 1.2.0 (2026-12-28): Novas and exclusions land harder: the game freezes for a moment and shakes. A nova's droplets have its blob's colour. Blobs leaving are crossed out and break into shards, and the value that left is named above the field.
