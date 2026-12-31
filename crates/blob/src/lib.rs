@@ -56,6 +56,9 @@ pub struct Physics {
     pub well: f32,
     /// Distance from the centre where the well's pull saturates.
     pub well_radius: f32,
+    /// How the pull grows on the way there: its share goes by the distance's
+    /// share to this. 1 grows evenly, 0 pulls the same everywhere.
+    pub well_curve: f32,
     /// How fast the centre follows the blobs' centre of mass (1/s).
     pub centre_follow: f32,
 
@@ -80,6 +83,9 @@ pub struct Physics {
     pub merge_hold: f32,
     /// The gloopy convergence: roughly how long a merge takes (s).
     pub merge_secs: f32,
+    /// How much a merge's blobs brake on the way in, × what stops them right
+    /// at the centre. At 0 they only speed up.
+    pub merge_brake: f32,
     /// Speed the merged blob gives the blobs around it (units/s), fading to
     /// nothing at three radii.
     pub merge_push: f32,
@@ -112,6 +118,7 @@ impl Default for Physics {
             rest: 0.0,
             well: 600.0,
             well_radius: 450.0,
+            well_curve: 1.0,
             centre_follow: 5.0,
             spring: 9.4,
             bond_rest: 1.05,
@@ -121,6 +128,7 @@ impl Default for Physics {
             chain_delay: 0.0,
             merge_hold: 1.5,
             merge_secs: 0.28,
+            merge_brake: 1.0,
             merge_push: 150.0,
             ring: 280.0,
             rim: 235.0,

@@ -307,7 +307,7 @@ impl Field {
             let d = self.centre - b.pos;
             let dist = d.length();
             if dist > 1e-3 {
-                *a += d / dist * p.well * (dist / p.well_radius.max(1.0)).min(1.0);
+                *a += d / dist * p.well * (dist / p.well_radius.max(1.0)).min(1.0).powf(p.well_curve.max(0.0));
             }
         }
 
@@ -363,7 +363,7 @@ impl Field {
             let vel = members.iter().map(|&i| self.blobs[i].vel).sum::<Vec2>() / k;
             for &i in &members {
                 let b = &self.blobs[i];
-                acc[i] += (centre - b.pos) * omega * omega - (b.vel - vel) * 2.0 * omega;
+                acc[i] += (centre - b.pos) * omega * omega - (b.vel - vel) * 2.0 * omega * p.merge_brake.max(0.0);
             }
         }
 

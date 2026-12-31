@@ -351,7 +351,17 @@ const fn exhibit(
     Exhibit { name, note, reach, toggles, tweak, start, play }
 }
 
-const MERGE: &[&str] = &["blend", "wobble", "merge_ring", "merge_points", "merge_push"];
+const MERGE: &[&str] = &[
+    "blend",
+    "wobble",
+    "merge_ring",
+    "ring_start",
+    "ring_end",
+    "merge_points",
+    "points_start",
+    "points_end",
+    "merge_push",
+];
 const NOVA: &[&str] = &[
     "nova_freeze",
     "nova_dim",
@@ -359,6 +369,8 @@ const NOVA: &[&str] = &[
     "nova_rays",
     "nova_flash",
     "nova_wave",
+    "wave_start",
+    "wave_end",
     "nova_drops",
     "nova_sparks",
     "nova_name",
@@ -397,7 +409,7 @@ pub const SECTIONS: &[Exhibit] = &[
         "Launch",
         "The jolt lands before the merge",
         Reach::Ring,
-        &["merge_delay", "delay_clump", "wobble", "merge_ring"],
+        &["merge_delay", "delay_clump", "roll_start", "roll_end", "wobble", "merge_ring"],
         no_group_nova,
         clump,
         volley,
@@ -406,7 +418,7 @@ pub const SECTIONS: &[Exhibit] = &[
         "Seeds",
         "They grow in, then merge down",
         Reach::Rim(1.3),
-        &["nova_cooldown", "wobble", "merge_ring", "merge_points"],
+        &["nova_cooldown", "seed_start", "seed_end", "wobble", "merge_ring", "merge_points"],
         as_is,
         seeds,
         watch,

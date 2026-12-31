@@ -143,15 +143,15 @@ impl Table {
         self.turns[slot] = Turn { from, start: self.time, secs: ms / 1000.0 };
     }
 
-    fn turn_angle(&self, slot: usize) -> f32 {
+    fn turn_angle(&self, slot: usize, c: &Config) -> f32 {
         let t = &self.turns[slot];
         let k = if t.secs > 0.0 { (self.time - t.start) / t.secs } else { 1.0 };
-        t.from * (1.0 - ease_out(k))
+        t.from * (1.0 - c.turn_curve.at(k))
     }
 
     /// Where the dragged cluster's grabbed die is drawn: above the finger, lifted in.
     fn grabbed_at(&self, grab_finger: Vec2, since: f32, c: &Config) -> Vec2 {
-        let k = ease_out((self.time - since) / (c.lift_ms / 1000.0).max(1e-3));
+        let k = c.lift_curve.at((self.time - since) / (c.lift_ms / 1000.0).max(1e-3));
         grab_finger - Vec2::new(0.0, c.lift * self.layout().pitch * k)
     }
 
@@ -289,10 +289,10 @@ impl Table {
                         let k = t / (c.pop_ms / 1000.0).max(1e-3);
                         if k < 1.0 {
                             let peak = (c.pop_base + c.pop_per_impact * (impact - 1.0)).min(c.pop_cap);
-                            let pop = if k < 0.45 {
-                                0.6 + (peak - 0.6) * ease_out(k / 0.45)
+                            let pop = if k < c.pop_peak {
+                                0.6 + (peak - 0.6) * ease_out(k / c.pop_peak)
                             } else {
-                                peak + (1.0 - peak) * smooth((k - 0.45) / 0.55)
+                                peak + (1.0 - peak) * c.pop_curve.at((k - c.pop_peak) / (1.0 - c.pop_peak))
                             };
                             scale *= (1.0 + (pop - 1.0) * c.pop).max(0.0);
                             // Impact grows exponentially with value; past 4 the
@@ -321,14 +321,14 @@ impl Table {
                 Fx::Ring { at, value, amp } => {
                     let k = t / (c.ring_ms / 1000.0).max(1e-3);
                     if k < 1.0 {
-                        let travel = c.ring_travel * (0.6 + 0.4 * amp) * ease_out(k);
+                        let travel = c.ring_travel * (0.6 + 0.4 * amp) * c.ring_curve.at(k);
                         let color =
                             with_alpha(die_color(*value), ((0.55 + 0.45 * amp) * c.ring_strength).min(1.0) * (1.0 - k));
-                        let size = die + 2.0 * travel;
+                        let size = (die + 2.0 * travel).max(0.0);
                         s.rounded_rect(
                             layout.center(*at),
                             Vec2::splat(size),
-                            die * c.die_corner + travel,
+                            (die * c.die_corner + travel).max(0.0),
                             rgba(INK, 0.0),
                         )
                         .outline(c.ring_width, color);
@@ -358,9 +358,9 @@ impl Table {
         let pitch = self.staging.pitch;
         if !self.game.is_over() {
             for (i, cluster) in self.game.slots().iter().enumerate().filter(|&(i, _)| Some(i) != held) {
-                let k = ease_out((now - self.entered[i]) / (c.entrance_ms / 1000.0).max(1e-3));
-                let scale = c.entrance_scale + (1.0 - c.entrance_scale) * k;
-                self.draw_cluster(s, c, cluster, self.staging.centers[i], pitch * scale, self.turn_angle(i), 1.0);
+                let k = c.entrance_curve.at((now - self.entered[i]) / (c.entrance_ms / 1000.0).max(1e-3));
+                let scale = (c.entrance_scale + (1.0 - c.entrance_scale) * k).max(0.0);
+                self.draw_cluster(s, c, cluster, self.staging.centers[i], pitch * scale, self.turn_angle(i, c), 1.0);
             }
         }
         match self.hand {

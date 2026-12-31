@@ -212,7 +212,7 @@ impl Player {
         let t = now - self.start;
         match self.steps.front() {
             Some(Step::Place(dice)) => {
-                let k = crate::look::ease_out(t / (c.place_ms / 1000.0).max(1e-3));
+                let k = c.place_curve.at(t / (c.place_ms / 1000.0).max(1e-3));
                 dice.iter()
                     .map(|&(p, d)| {
                         let from = self.dropped.get(&p).copied().unwrap_or(cell(p));
@@ -228,10 +228,9 @@ impl Player {
                     .map(|m| {
                         let cells = m.from.manhattan(m.to) as f32;
                         let s = fallen.min(cells);
-                        // Constant speed, easing only into the last cell, so dice
-                        // sharing a line never overlap.
-                        let s =
-                            if s > cells - 1.0 { cells - 1.0 + crate::look::ease_out(s - (cells - 1.0)) } else { s };
+                        // All alike until the last cell, which has its own
+                        // curve, so dice sharing a line keep their distance.
+                        let s = if s > cells - 1.0 { cells - 1.0 + c.landing_curve.at(s - (cells - 1.0)) } else { s };
                         let dir = (cell(m.to) - cell(m.from)) / cells.max(1.0);
                         Mover { value: m.die.value, cell: cell(m.from) + dir * s }
                     })
@@ -244,7 +243,7 @@ impl Player {
                 .map(|f| {
                     let s = ((t - f.depart) / f.hop.max(1e-3)).max(0.0);
                     let i = (s as usize).min(f.path.len() - 2);
-                    let k = crate::look::smooth(s - i as f32);
+                    let k = c.hop_curve.at(s - i as f32);
                     Mover { value: f.value, cell: cell(f.path[i]).lerp(cell(f.path[i + 1]), k) }
                 })
                 .collect(),

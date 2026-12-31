@@ -1093,3 +1093,37 @@ fn nova_a_big_seed_merges_in_steps_without_ballooning() {
     // 20 seeds of at most 2^11 add up to under 2^16.
     assert!(g.peak() < Value::pow2(16), "peak {}", g.peak());
 }
+
+#[test]
+fn motion_the_wells_curve_shapes_the_pull_but_not_its_full_strength() {
+    // How fast a blob is after one step, `share` of the way to full strength.
+    let pull = |curve: f32, share: f32| {
+        let p = Physics { well_curve: curve, damping: 0.0, ..Physics::default() };
+        let mut f = Field::new();
+        f.add(0, 1, Vec2::new(p.well_radius * share, 0.0));
+        f.centre = Vec2::ZERO;
+        f.step(&p, DT);
+        -f.blobs[0].vel.x / (p.well * DT)
+    };
+    for (curve, half) in [(0.0, 1.0), (1.0, 0.5), (2.0, 0.25), (6.0, 0.015_625)] {
+        assert!((pull(curve, 0.5) - half).abs() < 0.01, "curve {curve}: {} at half way", pull(curve, 0.5));
+        assert!((pull(curve, 1.5) - 1.0).abs() < 0.01, "curve {curve}: {} past it", pull(curve, 1.5));
+    }
+}
+
+#[test]
+fn merging_the_less_it_brakes_the_sooner_it_ends_and_it_always_does() {
+    let secs = |brake: f32| {
+        let p = Physics { merge_brake: brake, ..calm() };
+        let mut f = Field::new();
+        row(&mut f, &[(0, 1), (0, 1), (0, 1)], 2.0 * p.radius);
+        let mut t = 0.0;
+        while f.blobs.len() > 1 {
+            f.step(&p, DT);
+            t += DT;
+            assert!(t < 4.0 * p.merge_secs, "brake {brake}");
+        }
+        t
+    };
+    assert!(secs(0.0) < secs(1.0) && secs(1.0) < secs(4.0), "{} {} {}", secs(0.0), secs(1.0), secs(4.0));
+}
