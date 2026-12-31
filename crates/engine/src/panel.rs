@@ -56,8 +56,8 @@ impl Panel {
         Self { right, persist: true, ..Self::unsaved() }
     }
 
-    /// On the right, and a long press isn't remembered (tests).
-    fn unsaved() -> Self {
+    /// On the right, and a long press isn't remembered (tests, snapshots).
+    pub(crate) fn unsaved() -> Self {
         Self {
             open: false,
             right: true,
@@ -114,6 +114,7 @@ impl Panel {
         }
         let Some(config) = app.config() else { return };
         config.settle(ctx);
+        config.page(ctx);
         let screen = ctx.content_rect();
         let side = if self.right { 1.0 } else { -1.0 };
         let corner = if self.right { Align2::RIGHT_BOTTOM } else { Align2::LEFT_BOTTOM };

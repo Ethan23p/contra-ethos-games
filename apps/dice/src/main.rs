@@ -499,7 +499,8 @@ fn main() {
             let mut app = DiceApp::new(Tuner::unsaved(), ModeMenu::unsaved(), 1);
             app.tuner.apply_text(&set);
             app.tuner.view = ZOO;
-            engine::headless::snapshot_strip(&mut app, w, h, &times, path(i).as_ref());
+            app.menu.dev = true;
+            engine::headless::snapshot_overlay(&mut app, w, h, &times, path(i).as_ref());
             println!("wrote {}", path(i));
             return;
         }

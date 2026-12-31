@@ -16,7 +16,8 @@ wgpu = "30"
 winit = "0.30"
 bytemuck = { version = "1", features = ["derive"] }
 glam = { version = "0.34", features = ["bytemuck"] }
-log = "0.4"
+# Release builds keep no messages below a warning, whose texts are a fair share of the download.
+log = { version = "0.4", features = ["release_max_level_warn"] }
 web-time = "1"
 fontdue = "0.9"
 # Exact scores and values past any machine integer.
@@ -48,6 +49,16 @@ opt-level = 3
 opt-level = "s"
 lto = true
 codegen-units = 1
+
+# The panel's font renderer comes out smaller optimized for speed than for size (8 KB gzipped).
+[profile.release.package.vello_cpu]
+opt-level = 3
+
+[profile.release.package.vello_common]
+opt-level = 3
+
+[profile.release.package.fearless_simd]
+opt-level = 3
 
 # Keep dev builds of dependencies fast at runtime; our own code stays quick to compile.
 [profile.dev.package."*"]

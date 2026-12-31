@@ -14,6 +14,7 @@ mod gpu;
 mod input;
 mod menu;
 pub mod number;
+mod page;
 pub mod palette;
 mod panel;
 mod runner;
@@ -28,7 +29,7 @@ pub mod zoo;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod headless;
 
-pub use curve::Curve;
+pub use curve::{Curve, Shape};
 pub use goo::Goo;
 pub use input::{GestureConfig, Input, Phase, Pointer};
 pub use menu::{Menu, Reply};
