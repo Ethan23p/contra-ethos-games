@@ -217,8 +217,19 @@ fn count_up(s: &mut Scene, _: &Config, from: f32, to: f32) {
     }
 }
 
-const MERGE: &[&str] =
-    &["ring_strength", "beat_scale", "pop", "pop_per_impact", "glow", "merge_points", "beat_ms", "speed_up", "hop_ms"];
+const MERGE: &[&str] = &[
+    "ring_strength",
+    "beat_scale",
+    "pop",
+    "pop_per_impact",
+    "glow",
+    "merge_points",
+    "beat_ms",
+    "speed_up",
+    "hop_ms",
+    "hop_start",
+    "hop_end",
+];
 const CASCADE: &[&str] = &[
     "settle_beat_ms",
     "ring_strength",
@@ -265,7 +276,16 @@ pub const SECTIONS: &[Exhibit] = &[
         note: "Stacked: dice rise into every gap",
         height: 1.1,
         show: Show::Board { top: 3.0 },
-        toggles: &["fall_ms", "fall_gravity", "mass_exponent", "settle_beat_ms"],
+        toggles: &[
+            "fall_ms",
+            "fall_gravity",
+            "fall_curve",
+            "fall_top",
+            "landing_start",
+            "landing_end",
+            "mass_exponent",
+            "settle_beat_ms",
+        ],
         start: stack,
         play: rise,
     },
@@ -274,7 +294,7 @@ pub const SECTIONS: &[Exhibit] = &[
         note: "Over a taken cell, then down",
         height: 1.4,
         show: Show::Both,
-        toggles: &["lift", "lift_ms", "preview", "place_ms", "entrance_scale"],
+        toggles: &["lift", "lift_ms", "preview", "place_ms", "place_start", "place_end", "entrance_scale"],
         start: packed,
         play: two_drops,
     },
@@ -292,7 +312,7 @@ pub const SECTIONS: &[Exhibit] = &[
         note: "A tap turns a piece; one die spins",
         height: 0.5,
         show: Show::Staging,
-        toggles: &["rotate_ms", "spin_ms", "mass_exponent"],
+        toggles: &["rotate_ms", "spin_ms", "turn_start", "turn_end", "mass_exponent"],
         start: pieces,
         play: taps,
     },
@@ -301,7 +321,7 @@ pub const SECTIONS: &[Exhibit] = &[
         note: "A slot restocks",
         height: 0.5,
         show: Show::Staging,
-        toggles: &["entrance_scale"],
+        toggles: &["entrance_scale", "entrance_start", "entrance_end"],
         start: pieces,
         play: restocks,
     },

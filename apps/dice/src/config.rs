@@ -3,7 +3,7 @@
 //! run `cargo run -q -p dice-app -- --diff <file>` to see what differs.
 
 use dice::{Dir, Mode, Rules, Survivor};
-use engine::{Schema, Tunable};
+use engine::{Curve, Schema, Tunable};
 
 /// The panel's views (`Schema::views`), and where each is in the list.
 const VIEWS: &[&str] = &["Play", "Implementation zoo"];
@@ -40,14 +40,24 @@ pub struct Config {
     // Rotation.
     pub rotate_ms: f32,
     pub spin_ms: f32,
+    pub turn_curve: Curve,
     // Placing.
     pub place_ms: f32,
-    // Gravity: falling dice start at the speed of one cell per `fall_ms`
-    // (scaled by weight) and gain speed at `fall_gravity` cells/s².
+    pub place_curve: Curve,
+    // Gravity: falling dice start at `fall_start` × the speed of one cell per
+    // `fall_ms` (scaled by weight) and gain speed at `fall_gravity` cells/s²,
+    // up to `fall_top` cells/s. See `fallen`.
     pub fall_ms: f32,
     pub fall_gravity: f32,
+    pub fall_start: f32,
+    /// How the acceleration comes on: the distance it adds goes by time to this.
+    pub fall_curve: f32,
+    pub fall_top: f32,
+    /// The last cell of a fall.
+    pub landing_curve: Curve,
     // Merge flights: dice hop cell by cell to the survivor.
     pub hop_ms: f32,
+    pub hop_curve: Curve,
     pub settle_beat_ms: f32,
     // The merge's pulse train: dice leave for the survivor one at a time and
     // each landing sends out a ring.
@@ -57,6 +67,7 @@ pub struct Config {
     pub ring_ms: f32,
     pub ring_strength: f32,
     pub ring_travel: f32,
+    pub ring_curve: Curve,
     pub ring_width: f32,
     pub beat_scale: f32,
     // The merged die's pop.
@@ -66,6 +77,9 @@ pub struct Config {
     pub pop_base: f32,
     pub pop_per_impact: f32,
     pub pop_cap: f32,
+    /// When the pop is largest, as a share of its time, and how it settles after.
+    pub pop_peak: f32,
+    pub pop_curve: Curve,
     pub glow: f32,
     /// Whether the score a merge gains rises off it.
     pub merge_points: bool,
@@ -74,12 +88,14 @@ pub struct Config {
     pub preview: f32,
     pub lift: f32,
     pub lift_ms: f32,
+    pub lift_curve: Curve,
     pub snap_ms: f32,
     pub snap_bounce: f32,
     pub shake: f32,
     pub shake_ms: f32,
     pub entrance_scale: f32,
     pub entrance_ms: f32,
+    pub entrance_curve: Curve,
     // Look.
     pub die_size: f32,
     pub die_corner: f32,
@@ -123,10 +139,17 @@ impl Default for Config {
             heavy_ratio: 1.5,
             rotate_ms: 60.0,
             spin_ms: 420.0,
+            turn_curve: Curve::SETTLE,
             place_ms: 0.0,
+            place_curve: Curve::SETTLE,
             fall_ms: 170.0,
             fall_gravity: 0.0,
+            fall_start: 1.0,
+            fall_curve: 2.0,
+            fall_top: 0.0,
+            landing_curve: Curve::SETTLE,
             hop_ms: 170.0,
+            hop_curve: Curve::EASE,
             settle_beat_ms: 70.0,
             beat_ms: 110.0,
             speed_up: 10.0,
@@ -134,6 +157,7 @@ impl Default for Config {
             ring_ms: 380.0,
             ring_strength: 1.0,
             ring_travel: 5.5,
+            ring_curve: Curve::SETTLE,
             ring_width: 0.75,
             beat_scale: 1.1,
             pop_ms: 360.0,
@@ -141,17 +165,21 @@ impl Default for Config {
             pop_base: 1.15,
             pop_per_impact: 0.09,
             pop_cap: 1.6,
+            pop_peak: 0.45,
+            pop_curve: Curve::EASE,
             glow: 2.0,
             merge_points: true,
             preview: 1.0,
             lift: 2.0,
             lift_ms: 100.0,
+            lift_curve: Curve::SETTLE,
             snap_ms: 440.0,
             snap_bounce: 0.4,
             shake: 1.0,
             shake_ms: 220.0,
             entrance_scale: 0.85,
             entrance_ms: 160.0,
+            entrance_curve: Curve::SETTLE,
             die_size: 0.92,
             die_corner: 0.16,
             pip_size: 0.125,
@@ -216,13 +244,48 @@ impl Tunable for Config {
         s.group("Gravity (falling dice)")
             .float("fall_ms", "Fall per cell, value-1 die", "ms", 0.0..=1000.0, 10.0, |c| &mut c.fall_ms)
             .float("fall_gravity", "Acceleration", "cells/s²", 0.0..=400.0, 1.0, |c| &mut c.fall_gravity)
-            .about("How much a falling die speeds up as it goes. At 0 it keeps the speed of its first cell.");
+            .about("How much a falling die speeds up as it goes. At 0 it keeps the speed of its first cell.")
+            .float("fall_curve", "Acceleration curve", "", 1.0..=6.0, 0.1, |c| &mut c.fall_curve)
+            .off(2.0)
+            .about(
+                "At 2 the acceleration is constant, as in real gravity. Higher holds it back and then builds, lower \
+                 gives it early. Needs some acceleration.",
+            )
+            .float("fall_start", "Fall start speed", "× first cell", 0.0..=5.0, 0.05, |c| &mut c.fall_start)
+            .off(1.0)
+            .about("Near 0 dice fall from rest, as when really dropped. Without acceleration they then only creep.")
+            .float("fall_top", "Top speed (0: none)", "cells/s", 0.0..=100.0, 0.5, |c| &mut c.fall_top)
+            .about("Falling dice stop speeding up here, as if by air resistance.")
+            .curve(
+                ["landing_start", "landing_end"],
+                ["Landing start speed", "Landing end speed"],
+                |c| &mut c.landing_curve.start,
+                |c| &mut c.landing_curve.end,
+            )
+            .about("The last cell of a fall, × the speed the die arrives with. Start 1 with end 0 brakes smoothly.");
         s.group("Rotation")
             .float("rotate_ms", "Quarter turn, value-1 piece", "ms", 0.0..=1000.0, 10.0, |c| &mut c.rotate_ms)
-            .float("spin_ms", "Single-die spin", "ms", 0.0..=2000.0, 10.0, |c| &mut c.spin_ms);
-        s.group("Place").float("place_ms", "Drop settle", "ms", 0.0..=1000.0, 10.0, |c| &mut c.place_ms);
+            .float("spin_ms", "Single-die spin", "ms", 0.0..=2000.0, 10.0, |c| &mut c.spin_ms)
+            .curve(
+                ["turn_start", "turn_end"],
+                ["Turn start speed", "Turn end speed"],
+                |c| &mut c.turn_curve.start,
+                |c| &mut c.turn_curve.end,
+            );
+        s.group("Place").float("place_ms", "Drop settle", "ms", 0.0..=1000.0, 10.0, |c| &mut c.place_ms).curve(
+            ["place_start", "place_end"],
+            ["Drop start speed", "Drop end speed"],
+            |c| &mut c.place_curve.start,
+            |c| &mut c.place_curve.end,
+        );
         s.group("Merge flight")
             .float("hop_ms", "Hop per cell, value-1 die", "ms", 0.0..=1000.0, 10.0, |c| &mut c.hop_ms)
+            .curve(
+                ["hop_start", "hop_end"],
+                ["Hop start speed", "Hop end speed"],
+                |c| &mut c.hop_curve.start,
+                |c| &mut c.hop_curve.end,
+            )
             .float("settle_beat_ms", "Pause after each merge wave", "ms", 0.0..=1000.0, 10.0, |c| {
                 &mut c.settle_beat_ms
             });
@@ -233,6 +296,12 @@ impl Tunable for Config {
             .float("ring_ms", "Ring lifetime", "ms", 40.0..=2000.0, 10.0, |c| &mut c.ring_ms)
             .float("ring_strength", "Rings", "opacity", 0.0..=2.0, 0.05, |c| &mut c.ring_strength)
             .float("ring_travel", "Ring travel", "u", 0.0..=30.0, 0.25, |c| &mut c.ring_travel)
+            .curve(
+                ["ring_start", "ring_end"],
+                ["Ring start speed", "Ring end speed"],
+                |c| &mut c.ring_curve.start,
+                |c| &mut c.ring_curve.end,
+            )
             .float("ring_width", "Ring width", "u", 0.1..=4.0, 0.05, |c| &mut c.ring_width)
             .float("beat_scale", "Survivor beat scale", "×", 1.0..=2.0, 0.01, |c| &mut c.beat_scale)
             .off(1.0);
@@ -242,19 +311,38 @@ impl Tunable for Config {
             .float("pop_base", "Pop scale", "×", 0.5..=3.0, 0.05, |c| &mut c.pop_base)
             .float("pop_per_impact", "Pop scale per impact", "×", 0.0..=1.0, 0.01, |c| &mut c.pop_per_impact)
             .float("pop_cap", "Pop scale cap", "×", 1.0..=4.0, 0.05, |c| &mut c.pop_cap)
+            .float("pop_peak", "Pop is largest at", "of its time", 0.02..=0.98, 0.01, |c| &mut c.pop_peak)
+            .curve(
+                ["pop_start", "pop_end"],
+                ["Pop settle start speed", "Pop settle end speed"],
+                |c| &mut c.pop_curve.start,
+                |c| &mut c.pop_curve.end,
+            )
             .float("glow", "Pop glow", "u", 0.0..=12.0, 0.25, |c| &mut c.glow)
             .toggle("merge_points", "Points", |c| &mut c.merge_points);
         s.group("Drag")
             .float("preview", "Drop preview", "×", 0.0..=3.0, 0.05, |c| &mut c.preview)
             .float("lift", "Lift above finger", "cells", 0.0..=4.0, 0.1, |c| &mut c.lift)
             .float("lift_ms", "Lift duration", "ms", 0.0..=1000.0, 10.0, |c| &mut c.lift_ms)
+            .curve(
+                ["lift_start", "lift_end"],
+                ["Lift start speed", "Lift end speed"],
+                |c| &mut c.lift_curve.start,
+                |c| &mut c.lift_curve.end,
+            )
             .float("snap_ms", "Snapback time", "ms", 0.0..=2000.0, 10.0, |c| &mut c.snap_ms)
             .float("snap_bounce", "Snapback bounce", "", 0.0..=1.0, 0.05, |c| &mut c.snap_bounce)
             .float("shake", "Rejected shake", "u", 0.0..=6.0, 0.1, |c| &mut c.shake)
             .float("shake_ms", "Rejected cells light up for", "ms", 0.0..=1000.0, 10.0, |c| &mut c.shake_ms)
             .float("entrance_scale", "New piece start scale", "×", 0.0..=2.0, 0.01, |c| &mut c.entrance_scale)
             .off(1.0)
-            .float("entrance_ms", "New piece entrance", "ms", 0.0..=1000.0, 10.0, |c| &mut c.entrance_ms);
+            .float("entrance_ms", "New piece entrance", "ms", 0.0..=1000.0, 10.0, |c| &mut c.entrance_ms)
+            .curve(
+                ["entrance_start", "entrance_end"],
+                ["New piece start speed", "New piece end speed"],
+                |c| &mut c.entrance_curve.start,
+                |c| &mut c.entrance_curve.end,
+            );
         s.group("Look")
             .float("die_size", "Die size", "× cell", 0.5..=1.0, 0.01, |c| &mut c.die_size)
             .float("die_corner", "Die corner", "× die", 0.0..=0.5, 0.01, |c| &mut c.die_corner)
@@ -275,7 +363,7 @@ impl Tunable for Config {
 impl Config {
     /// What the zoo's toggles switch on for effects that ship off.
     pub fn spare() -> Self {
-        Self { fall_gravity: 60.0, place_ms: 140.0, ..Self::default() }
+        Self { fall_gravity: 60.0, fall_curve: 3.5, fall_top: 14.0, place_ms: 140.0, ..Self::default() }
     }
 
     /// The rules for a game in `mode`: the mode's board, gravity, largest
@@ -337,23 +425,48 @@ impl Config {
     }
 
     /// Gravity: how many cells a die of `value` has fallen `t` seconds after
-    /// it starts. Every falling die follows this one curve until it lands, so
-    /// dice sharing a line never overlap.
+    /// it starts. Every falling die follows this one curve until its last cell
+    /// (`landing_curve`), so dice sharing a line keep their distance.
     pub fn fallen(&self, value: u32, t: f32) -> f32 {
         let first = self.fall_ms * self.slow(value) / 1000.0;
-        let t = t.max(0.0);
-        let v0 = if first > 0.0 { 1.0 / first } else { f32::INFINITY };
-        v0 * t + 0.5 * self.fall_gravity.max(0.0) * t * t
+        if first <= 0.0 {
+            return if t > 0.0 { f32::INFINITY } else { 0.0 };
+        }
+        // Time counted in first cells; at a curve of 2 this is v₀t + ½gt². Never
+        // quite from rest, or a die without acceleration would hang there.
+        let (x, start, p) = (t.max(0.0) / first, self.fall_start.max(0.1), self.fall_curve.max(1.0));
+        let gain = 0.5 * self.fall_gravity.max(0.0) * first * first;
+        let at = |x: f32| start * x + gain * x.powf(p);
+        if self.fall_top <= 0.0 {
+            return at(x);
+        }
+        // Once the speed reaches the top, it stays there.
+        let top = self.fall_top * first;
+        let from = if start + if p > 1.0 { 0.0 } else { gain } >= top {
+            0.0
+        } else if gain > 0.0 && p > 1.0 {
+            ((top - start) / (gain * p)).powf(1.0 / (p - 1.0))
+        } else {
+            f32::INFINITY
+        };
+        if x <= from { at(x) } else { at(from) + top * (x - from) }
     }
 
     /// Gravity: seconds for a die of `value` to fall `cells` cells.
     pub fn fall_time(&self, value: u32, cells: f32) -> f32 {
-        let first = self.fall_ms * self.slow(value) / 1000.0;
-        if first <= 0.0 || cells <= 0.0 {
+        if self.fall_ms <= 0.0 || cells <= 0.0 {
             return 0.0;
         }
-        let (v0, g) = (1.0 / first, self.fall_gravity.max(0.0));
-        if g < 1e-6 { cells / v0 } else { ((v0 * v0 + 2.0 * g * cells).sqrt() - v0) / g }
+        // `fallen` only ever grows, so close in on it from both sides.
+        let (mut short, mut long) = (0.0, 0.01);
+        while self.fallen(value, long) < cells {
+            long *= 2.0;
+        }
+        for _ in 0..24 {
+            let mid = 0.5 * (short + long);
+            if self.fallen(value, mid) < cells { short = mid } else { long = mid }
+        }
+        long
     }
 }
 
@@ -409,6 +522,36 @@ impl Custom {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gravity_curves_all_land_and_keep_to_the_top_speed() {
+        for start in [0.0, 1.0, 5.0] {
+            for g in [0.0, 60.0, 400.0] {
+                for curve in [1.0, 1.5, 2.0, 6.0] {
+                    for top in [0.0, 0.5, 14.0, 100.0] {
+                        let c = Config {
+                            fall_start: start,
+                            fall_gravity: g,
+                            fall_curve: curve,
+                            fall_top: top,
+                            ..Config::default()
+                        };
+                        let at = format!("start {start}, acceleration {g}, curve {curve}, top {top}");
+                        let t = c.fall_time(1, 4.0);
+                        assert!(t.is_finite() && (c.fallen(1, t) - 4.0).abs() < 0.01, "{at}: {t} s");
+                        let went: Vec<f32> = (0..=100).map(|k| c.fallen(1, k as f32 * t / 100.0)).collect();
+                        for w in went.windows(2) {
+                            let speed = (w[1] - w[0]) / (t / 100.0);
+                            assert!(speed >= 0.0 && (top <= 0.0 || speed <= top * 1.02), "{at}: {speed} cells/s");
+                        }
+                    }
+                }
+            }
+        }
+        // At a curve of 2, plain gravity: v₀t + ½gt².
+        let c = Config { fall_gravity: 60.0, ..Config::default() };
+        assert!((c.fallen(1, 0.3) - (0.3 / (c.fall_ms / 1000.0) + 30.0 * 0.09)).abs() < 1e-4);
+    }
 
     #[test]
     fn mode_presets_come_through_the_config() {

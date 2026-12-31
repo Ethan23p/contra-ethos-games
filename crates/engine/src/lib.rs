@@ -8,6 +8,7 @@
 #[cfg(test)]
 #[allow(dead_code)]
 mod atlas;
+mod curve;
 mod goo;
 mod gpu;
 mod input;
@@ -27,6 +28,7 @@ pub mod zoo;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod headless;
 
+pub use curve::Curve;
 pub use goo::Goo;
 pub use input::{GestureConfig, Input, Phase, Pointer};
 pub use menu::{Menu, Reply};

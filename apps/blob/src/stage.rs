@@ -271,7 +271,7 @@ impl Stage {
         let now = self.time;
         self.flashes.retain(|(f, t)| now - t < f.life());
         self.drops.step(dt, now);
-        self.born.retain(|_, (b, t)| !b.done(now - *t));
+        self.born.retain(|_, (b, t)| !b.done(now - *t, c));
     }
 
     /// What a nova or an exclusion puts over the field: everything else dims,
@@ -372,7 +372,6 @@ impl Stage {
         // Under the blobs: splash rings and the nova's shockwave.
         for (flash, t) in &self.flashes {
             let k = (now - t) / flash.life();
-            let ease = 1.0 - (1.0 - k).powi(3);
             if frozen && *t == self.freeze.at {
                 continue;
             }
@@ -381,19 +380,18 @@ impl Stage {
                     let fade = 1.0 - k;
                     let mut glow = color;
                     glow[3] = c.merge_ring * fade * fade;
-                    s.circle(at, size * (1.0 + 0.9 * ease), rgba(BG, 0.0))
+                    s.circle(at, size * (1.0 + 0.9 * c.ring_curve.at(k)), rgba(BG, 0.0))
                         .outline(drawn * 0.22 * fade + 0.5, glow)
                         .soft(drawn * 0.18);
                 }
                 Flash::Nova { at, .. } => {
                     let fade = 1.0 - k;
                     let gold = look::gold();
-                    s.circle(at, drawn * (1.0 + 11.0 * ease), rgba(BG, 0.0))
+                    s.circle(at, drawn * (1.0 + 11.0 * c.wave_curve.at(k)).max(0.0), rgba(BG, 0.0))
                         .outline(drawn * 0.3 * fade + 0.5, [gold[0], gold[1], gold[2], c.nova_wave * fade])
                         .soft(drawn * 0.25);
                     let k2 = ((now - t - 0.12) / 1.2).clamp(0.0, 1.0);
-                    let ease2 = 1.0 - (1.0 - k2).powi(3);
-                    s.circle(at, drawn * (1.0 + 7.0 * ease2), rgba(BG, 0.0))
+                    s.circle(at, drawn * (1.0 + 7.0 * c.wave_curve.at(k2)).max(0.0), rgba(BG, 0.0))
                         .outline(1.5, rgba(TEXT, c.nova_wave * 0.7 * (1.0 - k2)));
                     // A flash where the last blob was.
                     let f = ((now - t) / 0.3).min(1.0);
@@ -411,7 +409,7 @@ impl Stage {
             .blobs
             .iter()
             .filter_map(|b| {
-                let scale = self.born.get(&b.id).map_or(1.0, |&(birth, t)| birth.scale(now - t, c.wobble));
+                let scale = self.born.get(&b.id).map_or(1.0, |&(birth, t)| birth.scale(now - t, c));
                 (scale > 0.01).then(|| Drawn {
                     id: b.id,
                     group: b.group,
@@ -448,13 +446,13 @@ impl Stage {
             // The next blob waits beside the launcher on the ring, and rolls into
             // it, growing, once the one before has left; another grows in behind.
             let rolled = ((now - self.launched) / c.next_roll.max(1e-3)).clamp(0.0, 1.0);
-            let ease = 1.0 - (1.0 - rolled).powi(3);
+            let ease = c.roll_curve.at(rolled);
             let spot = |along: f32| centre + Vec2::from_angle(self.aim - along * c.next_along * r / c.ring) * c.ring;
             if let Some(&(g, v)) = self.game.queue.get(1).filter(|_| c.next_size * ease > 0.01) {
                 look::draw_one(s, c, spot(1.0), drawn * c.next_size * ease, g, v, Some(v) == peak, now);
             }
             let (g, v) = self.game.queue[0];
-            let size = c.next_size + (1.0 - c.next_size) * ease;
+            let size = (c.next_size + (1.0 - c.next_size) * ease).max(0.0);
             look::draw_one(s, c, spot(1.0 - ease), drawn * size, g, v, Some(v) == peak, now);
         }
 
@@ -473,7 +471,7 @@ impl Stage {
             if frozen && matches!(flash, Flash::Pop { .. }) && self.flashes.iter().any(nova) {
                 continue;
             }
-            let ease = 1.0 - (1.0 - k).powi(3);
+            let ease = c.points_curve.at(k);
             let half = |s: &Shapes, size: f32, text: &str| Vec2::new(s.text_width(size, text), size) * 0.5;
             let (at, text, size, most) = match *flash {
                 Flash::Pop { at, out, ref points, combo } => {

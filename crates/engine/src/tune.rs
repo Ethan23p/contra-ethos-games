@@ -249,6 +249,27 @@ impl<C> Schema<C> {
         self.push(id, label, unit, control)
     }
 
+    /// A [`Curve`](crate::Curve)'s two speeds, as a slider each, with a blurb
+    /// on how to read them. `off` for both is a steady motion.
+    pub fn curve(
+        &mut self,
+        ids: [&'static str; 2],
+        labels: [&'static str; 2],
+        start: fn(&mut C) -> &mut f32,
+        end: fn(&mut C) -> &mut f32,
+    ) -> &mut Self {
+        const ABOUT: [&str; 2] = [
+            "With start and end speed both at 1, the motion is steady. A start of 0 eases in, past 3 overshoots, \
+             and below 0 backs off first.",
+            "With start and end speed both at 1, the motion is steady. An end of 0 eases out, and below 0 overshoots \
+             and comes back.",
+        ];
+        for ((id, label), (get, about)) in ids.into_iter().zip(labels).zip([start, end].into_iter().zip(ABOUT)) {
+            self.float(id, label, "× average", -6.0..=9.0, 0.1, get).off(1.0).about(about);
+        }
+        self
+    }
+
     pub fn int(
         &mut self,
         id: &'static str,

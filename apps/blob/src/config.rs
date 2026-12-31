@@ -7,7 +7,7 @@
 //! fluid, not the well or the launch.
 
 use blob::{Physics, Rules};
-use engine::{Schema, Tunable};
+use engine::{Curve, Schema, Tunable};
 
 /// The panel's views (`Schema::views`), and where each is in the list.
 const VIEWS: &[&str] = &["Play", "Implementation zoo"];
@@ -28,6 +28,7 @@ pub struct Config {
     pub rest: f32,
     pub well: f32,
     pub well_radius: f32,
+    pub well_curve: f32,
     pub centre_follow: f32,
     pub spring: f32,
     pub bond_rest: f32,
@@ -37,6 +38,7 @@ pub struct Config {
     pub chain_delay: f32,
     pub merge_hold: f32,
     pub merge_secs: f32,
+    pub merge_brake: f32,
     pub merge_push: f32,
     pub ring: f32,
     pub rim: f32,
@@ -94,18 +96,26 @@ pub struct Config {
     pub sparkles: i32,
     pub glint_rate: f32,
     pub wobble: f32,
+    /// How fast the wobble swings, rad/s, and dies down, 1/s.
+    pub wobble_speed: f32,
+    pub wobble_decay: f32,
+    /// How a seed grows in.
+    pub seed_curve: Curve,
     /// The next blob, waiting beside the launcher on its ring: its size, how far
     /// along the ring it sits, and how long it takes to roll in, s.
     pub next_size: f32,
     pub next_along: f32,
     pub next_roll: f32,
+    pub roll_curve: Curve,
     /// Opacity of a merge's splash ring, and of the points rising from it.
     pub merge_ring: f32,
+    pub ring_curve: Curve,
     pub merge_points: f32,
     /// How far out from a merge its points start, away from the field's
     /// centre, and how much further they drift.
     pub points_out: f32,
     pub points_drift: f32,
+    pub points_curve: Curve,
     /// The pool's blobs under the score: their diameter in ems, and opacity
     /// (0 hides them and gives their room back).
     pub pool_size: f32,
@@ -136,6 +146,7 @@ pub struct Config {
     /// was, and the shockwave.
     pub nova_flash: f32,
     pub nova_wave: f32,
+    pub wave_curve: Curve,
     pub nova_drops: i32,
     pub nova_name: f32,
     /// How far over the last blob the name is, of the screen's height.
@@ -242,6 +253,7 @@ impl Config {
             rest: p.rest,
             well: p.well,
             well_radius: p.well_radius,
+            well_curve: p.well_curve,
             centre_follow: p.centre_follow,
             spring: p.spring,
             bond_rest: p.bond_rest,
@@ -251,6 +263,7 @@ impl Config {
             chain_delay: p.chain_delay,
             merge_hold: p.merge_hold,
             merge_secs: p.merge_secs,
+            merge_brake: p.merge_brake,
             merge_push: p.merge_push,
             ring: p.ring,
             rim: p.rim,
@@ -278,13 +291,20 @@ impl Config {
             sparkles: 3,
             glint_rate: 0.6,
             wobble: 0.22,
+            wobble_speed: 22.0,
+            wobble_decay: 7.0,
+            // A little overshoot.
+            seed_curve: Curve::new(4.7, 0.0),
             next_size: 0.7,
             next_along: 1.8,
             next_roll: 0.18,
+            roll_curve: Curve::SETTLE,
             merge_ring: 0.35,
+            ring_curve: Curve::SETTLE,
             merge_points: 1.0,
             points_out: 1.3,
             points_drift: 1.0,
+            points_curve: Curve::SETTLE,
             pool_size: 1.75,
             pool_opacity: 1.0,
             warn_after: 1.0,
@@ -301,6 +321,7 @@ impl Config {
             nova_glow: 0.0,
             nova_flash: 0.8,
             nova_wave: 0.7,
+            wave_curve: Curve::SETTLE,
             nova_drops: 22,
             nova_name: 1.0,
             nova_name_up: 0.2,
@@ -383,6 +404,7 @@ impl Config {
             rest: self.rest,
             well: self.well,
             well_radius: self.well_radius,
+            well_curve: self.well_curve,
             centre_follow: self.centre_follow,
             spring: self.spring,
             bond_rest: self.bond_rest,
@@ -392,6 +414,7 @@ impl Config {
             chain_delay: self.chain_delay,
             merge_hold: self.merge_hold,
             merge_secs: self.merge_secs,
+            merge_brake: self.merge_brake,
             merge_push: self.merge_push,
             ring: self.ring,
             rim: self.rim,
@@ -465,6 +488,11 @@ impl Tunable for Config {
         s.group("Well")
             .float("well", "Pull at full strength", "u/s²", 0.0..=5000.0, 10.0, |c| &mut c.well)
             .float("well_radius", "Distance where the pull saturates", "u", 10.0..=1500.0, 10.0, |c| &mut c.well_radius)
+            .float("well_curve", "Pull curve", "", 0.0..=6.0, 0.05, |c| &mut c.well_curve)
+            .about(
+                "At 1 the pull grows evenly with distance. Higher leaves the middle looser, lower pulls harder there, \
+                 and 0 pulls the same everywhere.",
+            )
             .float("centre_follow", "Centre follows the blobs", "1/s", 0.0..=30.0, 0.1, |c| &mut c.centre_follow);
         s.group("Bonds")
             .float("spring", "Bond spring", "1/s²", 0.0..=500.0, 0.5, |c| &mut c.spring)
@@ -477,6 +505,8 @@ impl Tunable for Config {
             .float("chain_delay", "Chain delay after a merge", "s", 0.0..=3.0, 0.01, |c| &mut c.chain_delay)
             .float("merge_hold", "Ricochet hold during a delay", "× touch", 1.0..=6.0, 0.05, |c| &mut c.merge_hold)
             .float("merge_secs", "Convergence time", "s", 0.02..=3.0, 0.01, |c| &mut c.merge_secs)
+            .float("merge_brake", "Convergence braking", "×", 0.0..=4.0, 0.05, |c| &mut c.merge_brake)
+            .about("At 0 merging blobs only speed up, until they slam together. At 1 they settle into each other.")
             .float("merge_push", "Push on neighbours", "u/s", 0.0..=3000.0, 10.0, |c| &mut c.merge_push);
         s.group("Field")
             .float("radius", "Blob radius", "u", 4.0..=60.0, 0.5, |c| &mut c.radius)
@@ -488,14 +518,40 @@ impl Tunable for Config {
             .float("blend", "Goo blend", "× radius", 0.0..=2.0, 0.01, |c| &mut c.blend)
             .float("link_width", "Bond tether width", "× radius", 0.0..=1.0, 0.01, |c| &mut c.link_width)
             .float("wobble", "Merge pop wobble", "× size", 0.0..=1.0, 0.01, |c| &mut c.wobble)
+            .float("wobble_speed", "Wobble speed", "rad/s", 0.0..=120.0, 1.0, |c| &mut c.wobble_speed)
+            .float("wobble_decay", "Wobble dies down", "1/s", 1.0..=60.0, 0.5, |c| &mut c.wobble_decay)
+            .curve(
+                ["seed_start", "seed_end"],
+                ["Seed start speed", "Seed end speed"],
+                |c| &mut c.seed_curve.start,
+                |c| &mut c.seed_curve.end,
+            )
             .float("merge_ring", "Merge splash ring", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_ring)
+            .curve(
+                ["ring_start", "ring_end"],
+                ["Ring start speed", "Ring end speed"],
+                |c| &mut c.ring_curve.start,
+                |c| &mut c.ring_curve.end,
+            )
             .float("merge_points", "Points scored", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_points)
             .float("points_out", "Points out from the merge", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_out)
-            .float("points_drift", "Points drift further", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_drift);
+            .float("points_drift", "Points drift further", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_drift)
+            .curve(
+                ["points_start", "points_end"],
+                ["Points start speed", "Points end speed"],
+                |c| &mut c.points_curve.start,
+                |c| &mut c.points_curve.end,
+            );
         s.group("Next blob")
             .float("next_size", "Size", "× launcher blob", 0.0..=1.5, 0.01, |c| &mut c.next_size)
             .float("next_along", "Distance along the ring", "× radius", -8.0..=8.0, 0.05, |c| &mut c.next_along)
-            .float("next_roll", "Rolls in over", "s", 0.0..=2.0, 0.01, |c| &mut c.next_roll);
+            .float("next_roll", "Rolls in over", "s", 0.0..=2.0, 0.01, |c| &mut c.next_roll)
+            .curve(
+                ["roll_start", "roll_end"],
+                ["Roll start speed", "Roll end speed"],
+                |c| &mut c.roll_curve.start,
+                |c| &mut c.roll_curve.end,
+            );
         s.group("Pool display").float("pool_size", "Size", "em", 0.5..=6.0, 0.05, |c| &mut c.pool_size).float(
             "pool_opacity",
             "Opacity",
@@ -540,6 +596,12 @@ impl Tunable for Config {
             .float("nova_glow", "Glow while frozen", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_glow)
             .float("nova_flash", "Burst flash", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_flash)
             .float("nova_wave", "Shockwave", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_wave)
+            .curve(
+                ["wave_start", "wave_end"],
+                ["Shockwave start speed", "Shockwave end speed"],
+                |c| &mut c.wave_curve.start,
+                |c| &mut c.wave_curve.end,
+            )
             .int("nova_drops", "Droplets", "", 0..=200, |c| &mut c.nova_drops)
             .float("nova_name", "Name and bonus", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_name)
             .float("nova_name_up", "Name moved up", "of screen", -0.5..=1.0, 0.01, |c| &mut c.nova_name_up)

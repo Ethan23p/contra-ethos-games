@@ -475,21 +475,17 @@ pub enum Birth {
 
 impl Birth {
     /// Drawn size as a fraction of full, `t` seconds after birth.
-    pub fn scale(self, t: f32, wobble: f32) -> f32 {
+    pub fn scale(self, t: f32, c: &Config) -> f32 {
         match self {
-            Birth::Pop => 1.0 + wobble * (-7.0 * t).exp() * (22.0 * t).cos(),
-            Birth::Spawn { delay } => {
-                let x = ((t - delay) / 0.34).clamp(0.0, 1.0);
-                // Ease out with a little overshoot.
-                let (c1, c3) = (1.70158, 2.70158);
-                1.0 + c3 * (x - 1.0).powi(3) + c1 * (x - 1.0).powi(2)
-            }
+            Birth::Pop => 1.0 + c.wobble * (-c.wobble_decay * t).exp() * (c.wobble_speed * t).cos(),
+            Birth::Spawn { delay } => c.seed_curve.at((t - delay) / 0.34),
         }
     }
 
-    pub fn done(self, t: f32) -> bool {
+    pub fn done(self, t: f32, c: &Config) -> bool {
         match self {
-            Birth::Pop => t > 1.0,
+            // By then it swings under a thousandth of its size.
+            Birth::Pop => t * c.wobble_decay > 7.0,
             Birth::Spawn { delay } => t > delay + 0.4,
         }
     }
