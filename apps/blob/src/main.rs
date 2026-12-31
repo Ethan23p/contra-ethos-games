@@ -475,7 +475,8 @@ fn main() {
             let times: Vec<f32> = times.split(',').filter_map(|t| t.parse().ok()).collect();
             let mut app = BlobApp::new(Tuner::unsaved(), 7);
             app.tuner.view = ZOO;
-            engine::headless::snapshot_strip(&mut app, w, h, &times, path.as_ref());
+            app.menu.dev = true;
+            engine::headless::snapshot_overlay(&mut app, w, h, &times, path.as_ref());
             println!("wrote {path}");
             return;
         }

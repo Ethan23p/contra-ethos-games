@@ -27,6 +27,8 @@
 
 use egui::{Color32, RichText, Ui};
 
+use crate::curve::{Curve, Shape};
+use crate::page::Page;
 use crate::screen::EM;
 use crate::slider::{self, Scale};
 
@@ -69,6 +71,10 @@ pub enum Control<C> {
     Toggle {
         get: fn(&mut C) -> &mut bool,
     },
+    /// An easing: its shapes, drawn, and a slider for how strong it is.
+    Curve {
+        get: fn(&mut C) -> &mut Curve,
+    },
     /// One of a list of named options: a grid of chips, or with `notched`
     /// a slider that snaps to one notch per option (for ordered steps).
     Choice {
@@ -88,6 +94,8 @@ pub struct Field<C> {
     pub about: &'static str,
     /// The value that means no effect; see [`Schema::off`].
     pub off: f64,
+    /// What to draw on its card; see [`Schema::plot`].
+    pub plot: Option<fn(&C, f32) -> f32>,
     pub control: Control<C>,
 }
 
@@ -98,6 +106,7 @@ impl<C> Field<C> {
             Control::Int { get, .. } => *get(c) as f64,
             Control::Toggle { get } => *get(c) as u8 as f64,
             Control::Choice { get, .. } => *get(c) as f64,
+            Control::Curve { get } => get(c).code(),
         }
     }
 
@@ -127,6 +136,7 @@ impl<C> Field<C> {
             Control::Int { get, min, max } => *get(c) = (v.round() as i32).clamp(*min, *max),
             Control::Toggle { get } => *get(c) = v != 0.0,
             Control::Choice { get, options, .. } => *get(c) = (v.max(0.0) as usize).min(options.len() - 1),
+            Control::Curve { get } => get(c).decode(v),
         }
     }
 
@@ -134,8 +144,23 @@ impl<C> Field<C> {
     fn text(&self, c: &mut C) -> String {
         match &self.control {
             Control::Float { get, .. } => format!("{}", *get(c)),
+            Control::Curve { get } => get(c).to_string(),
             _ => format!("{}", self.get(c)),
         }
+    }
+
+    /// The number that `text` stands for, copied or typed.
+    fn read(&self, text: &str) -> Option<f64> {
+        match &self.control {
+            Control::Curve { .. } => Curve::parse(text).map(Curve::code),
+            _ => text.parse().ok().filter(|v: &f64| v.is_finite()),
+        }
+    }
+
+    /// Whether two of its values are different, beyond rounding.
+    fn differs(&self, a: f64, b: f64) -> bool {
+        let slack = if matches!(self.control, Control::Curve { .. }) { 1e-3 } else { 1e-4 * b.abs().max(1.0) };
+        (a - b).abs() > slack
     }
 
     /// The value as the panel shows it, with its unit.
@@ -149,6 +174,11 @@ impl<C> Field<C> {
             Control::Int { .. } => format!("{v}{unit}"),
             Control::Toggle { .. } => (if v != 0.0 { "On" } else { "Off" }).into(),
             Control::Choice { options, .. } => options[(v.max(0.0) as usize).min(options.len() - 1)].into(),
+            Control::Curve { .. } => {
+                let mut c = Curve::new(Shape::Linear, 1.0);
+                c.decode(v);
+                c.to_string()
+            }
         }
     }
 }
@@ -249,24 +279,17 @@ impl<C> Schema<C> {
         self.push(id, label, unit, control)
     }
 
-    /// A [`Curve`](crate::Curve)'s two speeds, as a slider each, with a blurb
-    /// on how to read them. `off` for both is a steady motion.
-    pub fn curve(
-        &mut self,
-        ids: [&'static str; 2],
-        labels: [&'static str; 2],
-        start: fn(&mut C) -> &mut f32,
-        end: fn(&mut C) -> &mut f32,
-    ) -> &mut Self {
-        const ABOUT: [&str; 2] = [
-            "With start and end speed both at 1, the motion is steady. A start of 0 eases in, past 3 overshoots, \
-             and below 0 backs off first.",
-            "With start and end speed both at 1, the motion is steady. An end of 0 eases out, and below 0 overshoots \
-             and comes back.",
-        ];
-        for ((id, label), (get, about)) in ids.into_iter().zip(labels).zip([start, end].into_iter().zip(ABOUT)) {
-            self.float(id, label, "× average", -6.0..=9.0, 0.1, get).off(1.0).about(about);
-        }
+    /// A motion's easing: its card draws the shapes to pick from, as strong
+    /// as the slider under them says. Off is linear.
+    pub fn curve(&mut self, id: &'static str, label: &'static str, get: fn(&mut C) -> &mut Curve) -> &mut Self {
+        self.push(id, label, "", Control::Curve { get })
+    }
+
+    /// A graph on the card of the field declared just before it, of what the
+    /// current values come to: from left to right as the number goes from 0 to
+    /// 1, with 1 as the top.
+    pub fn plot(&mut self, plot: fn(&C, f32) -> f32) -> &mut Self {
+        self.fields.last_mut().expect("a field").plot = Some(plot);
         self
     }
 
@@ -316,7 +339,7 @@ impl<C> Schema<C> {
     }
 
     fn push(&mut self, id: &'static str, label: &'static str, unit: &'static str, control: Control<C>) -> &mut Self {
-        self.fields.push(Field { id, group: self.group, label, unit, about: "", off: 0.0, control });
+        self.fields.push(Field { id, group: self.group, label, unit, about: "", off: 0.0, plot: None, control });
         self.last = Last::Field;
         self
     }
@@ -349,6 +372,8 @@ pub trait Config {
     /// The floating widget's contents: the pinned fields' cards.
     fn widget(&mut self, ui: &mut Ui);
     fn has_pins(&self) -> bool;
+    /// The cards on a page of the app's own (the implementation zoo), under the panel.
+    fn page(&mut self, ctx: &egui::Context);
     /// Called every frame: keeps the current values on the device once a
     /// change is finished (not on every frame of a drag).
     fn settle(&mut self, ctx: &egui::Context);
@@ -389,6 +414,8 @@ pub struct Tuner<C: Tunable> {
     flash: Option<(&'static str, f64)>,
     /// What fields read before [`Tuner::switch`] turned them off.
     switched: Vec<(&'static str, f64)>,
+    /// Cards on a page of the app's own.
+    pub(crate) page: Page<C>,
 }
 
 impl<C: Tunable> Default for Tuner<C> {
@@ -464,6 +491,7 @@ impl<C: Tunable> Tuner<C> {
             unsettled: false,
             flash: None,
             switched: Vec::new(),
+            page: Page::default(),
         }
     }
 
@@ -558,7 +586,7 @@ impl<C: Tunable> Tuner<C> {
                 continue;
             };
             seen[i] = true;
-            let Some(v) = value.parse::<f64>().ok().filter(|v| v.is_finite()) else {
+            let Some(v) = fields[i].read(value) else {
                 notes += &format!("not a number: {line}\n");
                 continue;
             };
@@ -875,7 +903,7 @@ impl<C: Tunable> Tuner<C> {
             let about = !only_pinned && (all_blurbs || *active == Some(field.id));
             // Where the profile doesn't reach, a card compares with Shipped.
             let name = if profile.covers(field) { profile.name.as_str() } else { "Shipped" };
-            let card = card(ui, field, current, name, &mut profile.values, pin, active, about);
+            let card = card(ui, field, current, name, &mut profile.values, pin, active, about, None);
             if !only_pinned && *active != was_active && *active == Some(field.id) {
                 tapped = Some((field.id, top));
             }
@@ -895,6 +923,55 @@ impl<C: Tunable> Tuner<C> {
         if out.pin_toggled || fold_changed {
             self.save();
         }
+    }
+
+    /// The cards of the fields `ids`, for a page of the app's own: the panel's,
+    /// with a switch on each that turns its effect on or off. `active` is the
+    /// one selected here. True if a value changed.
+    pub(crate) fn section_cards(
+        &mut self,
+        ui: &mut Ui,
+        ids: &[&str],
+        spare: &C,
+        active: &mut Option<&'static str>,
+        mut placed: impl FnMut(&'static str, f32),
+    ) -> bool {
+        let before = self.current.clone();
+        let (mut out, mut switch) = (CardOut::default(), None);
+        for id in ids {
+            let i = self.index(id);
+            let field = &self.fields[i];
+            placed(field.id, ui.cursor().top());
+            let on = field.is_on(&mut self.current);
+            // An on or off field is its own switch.
+            let on = (!matches!(field.control, Control::Toggle { .. })).then_some(on);
+            let about = self.all_blurbs || *active == Some(field.id);
+            let profile = &mut self.profiles[self.selected];
+            let name = if profile.covers(field) { profile.name.as_str() } else { "Shipped" };
+            let pin = &mut self.pinned[i];
+            let card = card(ui, field, &mut self.current, name, &mut profile.values, pin, active, about, on);
+            out.pin_toggled |= card.pin_toggled;
+            out.edited |= card.edited;
+            out.loaded |= card.loaded;
+            if card.switched {
+                switch = Some((*id, on == Some(false)));
+            }
+        }
+        self.unsettled |= out.loaded;
+        if out.edited {
+            self.edited(before);
+        }
+        if let Some((id, on)) = switch {
+            self.switch(&[id], on, spare);
+        }
+        if out.pin_toggled {
+            self.save();
+        }
+        out.edited || out.loaded || switch.is_some()
+    }
+
+    pub(crate) fn all_blurbs(&self) -> bool {
+        self.all_blurbs
     }
 
     /// A button that says `done` for a moment after `flash` was set to it.
@@ -1052,6 +1129,10 @@ impl<C: Tunable> Config for Tuner<C> {
         self.pinned.contains(&true) || self.charts.iter().any(|c| c.pinned)
     }
 
+    fn page(&mut self, ctx: &egui::Context) {
+        self.page_cards(ctx);
+    }
+
     fn settle(&mut self, ctx: &egui::Context) {
         if self.unsettled && self.persist && !ctx.input(|i| i.pointer.any_down()) {
             let text = self.session_text(&storage::build());
@@ -1081,6 +1162,8 @@ struct CardOut {
     edited: bool,
     /// The profile's value was put back.
     loaded: bool,
+    /// The switch was tapped.
+    switched: bool,
 }
 
 /// A group's heading; tap to fold it to this one line or open it again.
@@ -1120,7 +1203,8 @@ fn blurb(ui: &mut Ui, text: &str) {
 /// One parameter card: label, then the current value, the selected profile's
 /// value in brackets and the pin; the control, with its range.
 /// Tapping it makes it the active card, whose slider answers, whose value
-/// can be tapped to type one and whose bracket can be tapped to use it. With `about`, the field's blurb shows too.
+/// can be tapped to type one and whose bracket can be tapped to use it. With `about`, the field's blurb shows too, and with
+/// `on`, a switch before the label.
 #[allow(clippy::too_many_arguments)]
 fn card<C>(
     ui: &mut Ui,
@@ -1131,6 +1215,7 @@ fn card<C>(
     pinned: &mut bool,
     active: &mut Option<&'static str>,
     about: bool,
+    on: Option<bool>,
 ) -> CardOut {
     let mut out = CardOut::default();
     let live = *active == Some(field.id);
@@ -1144,8 +1229,11 @@ fn card<C>(
             let value = RichText::new(field.show(field.get(current))).color(accent());
             // The selected profile's value in brackets; tap it to use it.
             let theirs = field.get(values);
-            let differs = (field.get(current) - theirs).abs() > 1e-4 * theirs.abs().max(1.0);
-            let bracket = RichText::new(format!("({})", field.show(theirs))).color(dim());
+            let differs = field.differs(field.get(current), theirs);
+            // A curve's is long, so it shows only where it says something new.
+            let same = !differs && matches!(field.control, Control::Curve { .. });
+            let bracket = if same { String::new() } else { format!("({})", field.show(theirs)) };
+            let bracket = RichText::new(bracket).color(dim());
             // Drawn in the layout's direction: value, then bracket.
             let mut values = |ui: &mut Ui, right_to_left: bool| {
                 let mut bracket_ui = |ui: &mut Ui| {
@@ -1183,7 +1271,9 @@ fn card<C>(
             // label room; otherwise the values take their own row under it, so
             // nothing ever runs past the card's edge.
             let gap = ui.spacing().item_spacing.x;
-            let needed = text_width(ui, &value) + gap + text_width(ui, &bracket) + gap + ROW + gap + LABEL_ROOM;
+            let switch_room = if on.is_some() { SWITCH + gap } else { 0.0 };
+            let label = text_width(ui, &RichText::new(field.label).strong()).ceil().min(LABEL_ROOM);
+            let needed = text_width(ui, &value) + text_width(ui, &bracket) + 3.0 * gap + ROW + switch_room + label;
             let one_row = needed <= ui.available_width();
             ui.horizontal(|ui| {
                 // From the right; the label takes what's left and truncates.
@@ -1196,6 +1286,9 @@ fn card<C>(
                         values(ui, true);
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        if let Some(on) = on {
+                            out.switched = switch(ui, on).clicked();
+                        }
                         ui.add(egui::Label::new(RichText::new(field.label).strong()).truncate())
                             .on_hover_text(field.label);
                     });
@@ -1206,6 +1299,10 @@ fn card<C>(
             }
             if about && !field.about.is_empty() {
                 blurb(ui, field.about);
+            }
+            if let Some(plot) = field.plot {
+                let (rect, _) = ui.allocate_exact_size([ui.available_width(), PLOT].into(), egui::Sense::hover());
+                graph(ui, rect, accent(), |t| plot(current, t));
             }
             out.pin_toggled = pin_toggled;
             out.edited = controls(ui, field, current, theirs, live);
@@ -1341,8 +1438,8 @@ fn parts(ui: &mut Ui, parts: &[(String, f32)]) {
     }
 }
 
-/// The least width a card's label keeps beside its values before they move
-/// to their own row.
+/// The least width a card's label keeps beside its values, if it's that long,
+/// before they move to their own row.
 const LABEL_ROOM: f32 = 6.0 * EM;
 
 /// How wide `text` lays out in one line of body text.
@@ -1366,6 +1463,37 @@ fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C, theirs: f64, live
                 ui.selectable_value(v, true, "On");
             });
         }
+        Control::Curve { get } => {
+            let curve = get(current);
+            let gap = 0.375 * EM;
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing.x = gap;
+                let count = Shape::ALL.len() as f32;
+                let size = egui::vec2((ui.available_width() - gap * (count - 1.0)) / count, PLOT);
+                for shape in Shape::ALL {
+                    let (rect, response) = ui.allocate_exact_size(size, egui::Sense::click());
+                    let picked = curve.shape == shape;
+                    let ink = crate::palette::egui_color(crate::palette::role::INK, if picked { 0.7 } else { 0.25 });
+                    ui.painter().rect_filled(rect, 6.0, ink);
+                    graph(ui, rect.shrink(0.3 * EM), if picked { accent() } else { dim() }, |t| {
+                        Curve { shape, ..*curve }.at(t)
+                    });
+                    if response.on_hover_text(shape.name()).clicked() {
+                        curve.shape = shape;
+                    }
+                }
+            });
+            // A straight line has no strength.
+            let live = live && curve.shape != Shape::Linear;
+            let scale = Scale::new(*Curve::STRENGTH.start() as f64, *Curve::STRENGTH.end() as f64, 0.1);
+            let mut profiles = Curve { ..*curve };
+            profiles.decode(theirs);
+            let ends = ["Soft", "Strong"].map(String::from);
+            let strength = curve.strength as f64;
+            if let Some(v) = slider::show(ui, &scale, strength, profiles.strength as f64, &ends, live) {
+                curve.strength = v as f32;
+            }
+        }
         Control::Choice { get, options, notched: false } => {
             let v = get(current);
             ui.horizontal_wrapped(|ui| {
@@ -1386,6 +1514,42 @@ fn controls<C>(ui: &mut Ui, field: &Field<C>, current: &mut C, theirs: f64, live
         }
     }
     field.get(current) != old
+}
+
+/// How wide a switch is.
+const SWITCH: f32 = 1.9 * EM;
+
+/// An effect's switch, as in the games' menus.
+fn switch(ui: &mut Ui, on: bool) -> egui::Response {
+    let (rect, response) = ui.allocate_exact_size([SWITCH, ROW].into(), egui::Sense::click());
+    let text = |alpha| crate::palette::egui_color(crate::palette::role::TEXT, alpha);
+    let ink = crate::palette::egui_color(crate::palette::role::BACKGROUND, 1.0);
+    let half = 0.52 * EM;
+    let track = egui::Rect::from_center_size(rect.center(), [SWITCH, 2.0 * half].into());
+    let knob = if on { track.right() - half } else { track.left() + half };
+    let p = ui.painter();
+    p.rect_filled(track, half, text(if on { 0.6 } else { 0.15 }));
+    p.circle_filled([knob, track.center().y].into(), 0.38 * EM, if on { ink } else { text(1.0) });
+    response
+}
+
+/// How tall a graph on a card is.
+const PLOT: f32 = 2.25 * EM;
+
+/// Draws `f` across `rect`, from 0 at its foot to 1 at the top, or to the most
+/// `f` comes to.
+fn graph(ui: &Ui, rect: egui::Rect, color: Color32, f: impl Fn(f32) -> f32) {
+    const STEPS: usize = 40;
+    let values: Vec<f32> = (0..=STEPS).map(|k| f(k as f32 / STEPS as f32)).collect();
+    let (least, most) = values.iter().fold((0.0f32, 1.0f32), |(a, b), v| (a.min(*v), b.max(*v)));
+    let y = |v: f32| rect.bottom() - rect.height() * (v - least) / (most - least);
+    let p = ui.painter();
+    if most > 1.0 {
+        // Where it ends up, to see how far past it goes.
+        p.hline(rect.x_range(), y(1.0), egui::Stroke::new(1.0, dim().gamma_multiply(0.5)));
+    }
+    let x = |k: usize| rect.left() + rect.width() * k as f32 / STEPS as f32;
+    p.line(values.iter().enumerate().map(|(k, v)| egui::pos2(x(k), y(*v))).collect(), egui::Stroke::new(2.0, color));
 }
 
 /// A thumbtack: filled when pinned.
@@ -1468,7 +1632,9 @@ fn apply_values<C>(fields: &[Field<C>], c: &mut C, text: &str) {
     for line in text.lines() {
         let Some((id, value)) = line.split_once('=') else { continue };
         let (id, value) = (id.trim(), value.trim());
-        if let (Some(field), Ok(v)) = (fields.iter().find(|f| f.id == id), value.parse::<f64>()) {
+        if let Some(field) = fields.iter().find(|f| f.id == id)
+            && let Some(v) = field.read(value)
+        {
             field.set(c, v);
         }
     }

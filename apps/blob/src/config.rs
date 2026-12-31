@@ -7,12 +7,15 @@
 //! fluid, not the well or the launch.
 
 use blob::{Physics, Rules};
-use engine::{Curve, Schema, Tunable};
+use engine::{Curve, Schema, Shape, Tunable};
 
 /// The panel's views (`Schema::views`), and where each is in the list.
 const VIEWS: &[&str] = &["Play", "Implementation zoo"];
 pub const PLAY: usize = 0;
 pub const ZOO: usize = 1;
+
+/// Fast, then settling, as most motions ship.
+const SETTLE: Curve = Curve::new(Shape::Out, 3.0);
 
 #[derive(Clone, PartialEq)]
 pub struct Config {
@@ -294,17 +297,17 @@ impl Config {
             wobble_speed: 22.0,
             wobble_decay: 7.0,
             // A little overshoot.
-            seed_curve: Curve::new(4.7, 0.0),
+            seed_curve: Curve::new(Shape::Overshoot, 1.7),
             next_size: 0.7,
             next_along: 1.8,
             next_roll: 0.18,
-            roll_curve: Curve::SETTLE,
+            roll_curve: SETTLE,
             merge_ring: 0.35,
-            ring_curve: Curve::SETTLE,
+            ring_curve: SETTLE,
             merge_points: 1.0,
             points_out: 1.3,
             points_drift: 1.0,
-            points_curve: Curve::SETTLE,
+            points_curve: SETTLE,
             pool_size: 1.75,
             pool_opacity: 1.0,
             warn_after: 1.0,
@@ -321,7 +324,7 @@ impl Config {
             nova_glow: 0.0,
             nova_flash: 0.8,
             nova_wave: 0.7,
-            wave_curve: Curve::SETTLE,
+            wave_curve: SETTLE,
             nova_drops: 22,
             nova_name: 1.0,
             nova_name_up: 0.2,
@@ -489,10 +492,8 @@ impl Tunable for Config {
             .float("well", "Pull at full strength", "u/s²", 0.0..=5000.0, 10.0, |c| &mut c.well)
             .float("well_radius", "Distance where the pull saturates", "u", 10.0..=1500.0, 10.0, |c| &mut c.well_radius)
             .float("well_curve", "Pull curve", "", 0.0..=6.0, 0.05, |c| &mut c.well_curve)
-            .about(
-                "At 1 the pull grows evenly with distance. Higher leaves the middle looser, lower pulls harder there, \
-                 and 0 pulls the same everywhere.",
-            )
+            .about("How the pull grows from the centre out to where it saturates. At 0 it's the same everywhere.")
+            .plot(|c, x| x.powf(c.well_curve))
             .float("centre_follow", "Centre follows the blobs", "1/s", 0.0..=30.0, 0.1, |c| &mut c.centre_follow);
         s.group("Bonds")
             .float("spring", "Bond spring", "1/s²", 0.0..=500.0, 0.5, |c| &mut c.spring)
@@ -519,39 +520,20 @@ impl Tunable for Config {
             .float("link_width", "Bond tether width", "× radius", 0.0..=1.0, 0.01, |c| &mut c.link_width)
             .float("wobble", "Merge pop wobble", "× size", 0.0..=1.0, 0.01, |c| &mut c.wobble)
             .float("wobble_speed", "Wobble speed", "rad/s", 0.0..=120.0, 1.0, |c| &mut c.wobble_speed)
+            .plot(|c, t| 0.5 + 0.5 * (-c.wobble_decay * t).exp() * (c.wobble_speed * t).cos())
             .float("wobble_decay", "Wobble dies down", "1/s", 1.0..=60.0, 0.5, |c| &mut c.wobble_decay)
-            .curve(
-                ["seed_start", "seed_end"],
-                ["Seed start speed", "Seed end speed"],
-                |c| &mut c.seed_curve.start,
-                |c| &mut c.seed_curve.end,
-            )
+            .curve("seed_curve", "Seed curve", |c| &mut c.seed_curve)
             .float("merge_ring", "Merge splash ring", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_ring)
-            .curve(
-                ["ring_start", "ring_end"],
-                ["Ring start speed", "Ring end speed"],
-                |c| &mut c.ring_curve.start,
-                |c| &mut c.ring_curve.end,
-            )
+            .curve("ring_curve", "Ring curve", |c| &mut c.ring_curve)
             .float("merge_points", "Points scored", "opacity", 0.0..=1.0, 0.01, |c| &mut c.merge_points)
             .float("points_out", "Points out from the merge", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_out)
             .float("points_drift", "Points drift further", "× radius", -4.0..=12.0, 0.05, |c| &mut c.points_drift)
-            .curve(
-                ["points_start", "points_end"],
-                ["Points start speed", "Points end speed"],
-                |c| &mut c.points_curve.start,
-                |c| &mut c.points_curve.end,
-            );
+            .curve("points_curve", "Points curve", |c| &mut c.points_curve);
         s.group("Next blob")
             .float("next_size", "Size", "× launcher blob", 0.0..=1.5, 0.01, |c| &mut c.next_size)
             .float("next_along", "Distance along the ring", "× radius", -8.0..=8.0, 0.05, |c| &mut c.next_along)
             .float("next_roll", "Rolls in over", "s", 0.0..=2.0, 0.01, |c| &mut c.next_roll)
-            .curve(
-                ["roll_start", "roll_end"],
-                ["Roll start speed", "Roll end speed"],
-                |c| &mut c.roll_curve.start,
-                |c| &mut c.roll_curve.end,
-            );
+            .curve("roll_curve", "Roll curve", |c| &mut c.roll_curve);
         s.group("Pool display").float("pool_size", "Size", "em", 0.5..=6.0, 0.05, |c| &mut c.pool_size).float(
             "pool_opacity",
             "Opacity",
@@ -596,12 +578,7 @@ impl Tunable for Config {
             .float("nova_glow", "Glow while frozen", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_glow)
             .float("nova_flash", "Burst flash", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_flash)
             .float("nova_wave", "Shockwave", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_wave)
-            .curve(
-                ["wave_start", "wave_end"],
-                ["Shockwave start speed", "Shockwave end speed"],
-                |c| &mut c.wave_curve.start,
-                |c| &mut c.wave_curve.end,
-            )
+            .curve("wave_curve", "Shockwave curve", |c| &mut c.wave_curve)
             .int("nova_drops", "Droplets", "", 0..=200, |c| &mut c.nova_drops)
             .float("nova_name", "Name and bonus", "opacity", 0.0..=1.0, 0.01, |c| &mut c.nova_name)
             .float("nova_name_up", "Name moved up", "of screen", -0.5..=1.0, 0.01, |c| &mut c.nova_name_up)

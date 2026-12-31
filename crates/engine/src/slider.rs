@@ -163,6 +163,12 @@ fn stepper(ui: &mut Ui, text: &str, scale: &Scale, v: f64, live: bool) -> Option
     due.then(|| if held > FAST { scale.unit(v) } else { scale.step })
 }
 
+/// Where the last live track drawn is kept (a `Rect`), for a page that scrolls
+/// under it to leave its drags alone.
+pub(crate) fn live_track() -> egui::Id {
+    egui::Id::unique("live track")
+}
+
 /// The track, filling the room left; the new value while it's dragged.
 fn track(ui: &mut Ui, scale: &Scale, v: f64, theirs: f64, live: bool) -> Option<f64> {
     let sense = if live { Sense::click_and_drag() } else { Sense::hover() };
@@ -170,6 +176,9 @@ fn track(ui: &mut Ui, scale: &Scale, v: f64, theirs: f64, live: bool) -> Option<
     let (rect, r) = ui.allocate_exact_size(vec2(width, ROW), sense);
     let (left, right) = (rect.left() + KNOB, rect.right() - KNOB);
     let x = |v: f64| left + (right - left) * scale.place(v) as f32;
+    if live {
+        ui.data_mut(|d| d.insert_temp(live_track(), rect));
+    }
     let new = if live { drag(ui, &r, scale, v, left, right) } else { None };
     let v = new.unwrap_or(v);
 

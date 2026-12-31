@@ -2,6 +2,7 @@
 
 Newest first; the top line is the version the game shows. How the numbers work is in CLAUDE.md, under Versions.
 
+- 1.2.5 (2026-12-31): Config panel: each curve is one card that draws it, with five shapes to tap and a strength. The implementation zoo uses the panel's cards, and its animation stays in view while you scroll them.
 - 1.2.4 (2026-12-31): Config panel: curves for rings, points, shockwaves, seeds and the next blob, set by their start and end speed, and for the pull to the centre, plus merge braking and the wobble's speed.
 - 1.2.3 (2026-12-28): Config panel: the profile's value in brackets answers only on the selected card, so scrolling can't change a value.
 - 1.2.2 (2026-12-28): The next blob waits beside the launcher, smaller, and rolls into place when you launch.
