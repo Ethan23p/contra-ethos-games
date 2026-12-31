@@ -314,11 +314,7 @@ impl App for DiceApp {
             }
             Input::DragStart(p) => self.table.grab(world(p)),
             Input::Drag(p) => self.table.drag(world(p)),
-            Input::DragEnd(p) => {
-                if self.table.drop_held(world(p), &self.tuner.current) {
-                    self.placed();
-                }
-            }
+            Input::DragEnd(p) if self.table.drop_held(world(p), &self.tuner.current) => self.placed(),
             _ => {}
         }
     }
