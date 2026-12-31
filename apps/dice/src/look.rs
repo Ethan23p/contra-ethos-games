@@ -68,11 +68,11 @@ pub fn pips(value: u32) -> &'static [(f32, f32)] {
 /// A die of `size` (its side, world units): pips up to 6, digits from 7.
 pub fn draw_die(s: &mut Shapes, c: &Config, center: Vec2, size: f32, value: u32, angle: f32, alpha: f32) {
     let corner = size * c.die_corner;
-    s.rounded_rect(center + Vec2::new(0.0, size * 0.08), Vec2::splat(size), corner, rgba(INK, 0.35 * alpha))
+    s.rounded_rect(center + Vec2::new(0.0, size * 0.08), Vec2::splat(size), corner, rgba(INK, c.die_shadow * alpha))
         .soft(size * 0.15)
         .rotate(angle);
     s.rounded_rect(center, Vec2::splat(size), corner, with_alpha(die_color(value), alpha))
-        .outline(size * 0.045, rgba(INK, 0.18 * alpha))
+        .outline(size * 0.045, rgba(INK, c.die_outline * alpha))
         .rotate(angle);
     let ink = rgba(INK, 0.68 * alpha);
     if value <= 6 {
@@ -231,18 +231,25 @@ impl Grid {
     }
 }
 
-impl Hud {
-    /// Height of the score band at the top, in ems.
-    const BAND: f32 = 5.5;
-    /// Room for the hint line at the bottom, in ems.
-    const HINT: f32 = 2.0;
+/// Room to leave above the board and under the staging area, in ems.
+#[derive(Clone, Copy)]
+pub struct Edges {
+    pub top: f32,
+    pub bottom: f32,
+}
 
+impl Edges {
+    /// The game's score band, and its hint line.
+    pub const GAME: Self = Self { top: 5.5, bottom: 2.0 };
+}
+
+impl Hud {
     /// `span`: the most cells a staged cluster can span.
-    pub fn new(screen: Screen, slots: usize, span: usize, board: &Layout, c: &Config) -> Self {
+    pub fn new(screen: Screen, edges: Edges, slots: usize, span: usize, board: &Layout, c: &Config) -> Self {
         let board_pitch = board.pitch;
-        let top = screen.em(Self::BAND);
+        let top = screen.em(edges.top);
         let pad = screen.em(c.board_pad);
-        let floor = screen.size.y - screen.em(Self::HINT);
+        let floor = screen.size.y - screen.em(edges.bottom);
         let room = Vec2::new(screen.size.x - 2.0 * pad, floor - top - screen.em(c.staging_min));
         let side = room.min_element().max(screen.em(4.0));
         // The board keeps its shape and grows into the room it has, so a tall
@@ -267,10 +274,24 @@ impl Hud {
         Self { screen, view, staging }
     }
 
+    /// Just the staging area, over the whole screen, for a table shown without
+    /// its board. Clusters are never larger than on `board`, as ever.
+    pub fn staging_only(screen: Screen, slots: usize, span: usize, board: &Layout, c: &Config) -> Self {
+        let pad = screen.em(c.board_pad);
+        let area = (screen.size - Vec2::splat(2.0 * pad)).max(Vec2::splat(screen.em(4.0)));
+        let origin = (screen.size - area) * 0.5;
+        let view = View::fit_area(Vec2::splat(BOARD_SIDE), BOARD_CENTER, origin, Vec2::splat(area.x));
+        let slot_pad = screen.em(c.slot_pad);
+        let grid = Grid::fit(slots, area, slot_pad);
+        let centers = (0..slots).map(|i| view.to_world(origin + grid.center(i))).collect();
+        let pitch = (grid.inner(slot_pad) / span as f32 / view.scale).min(board.pitch);
+        Self { screen, view, staging: Staging { centers, half: grid.slot() * 0.5 / view.scale, pitch } }
+    }
+
     pub fn hint(&self, s: &mut Shapes, text: &str) {
         let sc = &self.screen;
         s.view = View::PIXELS;
-        s.text(sc.at(Anchor::BOTTOM, Vec2::new(0.0, -sc.em(Self::HINT * 0.5))), sc.em(0.75), text, rgb(DIM));
+        s.text(sc.at(Anchor::BOTTOM, Vec2::new(0.0, -sc.em(Edges::GAME.bottom * 0.5))), sc.em(0.75), text, rgb(DIM));
         s.view = self.view;
     }
 
@@ -310,7 +331,7 @@ mod tests {
         for size in [Vec2::new(360.0, 640.0), Vec2::new(375.0, 812.0), Vec2::new(1280.0, 720.0)] {
             for (slots, w, h) in (1..=12).flat_map(|n| [(n, 5, 5), (n, 4, 7), (n, 4, 4)]) {
                 let screen = Screen::new(size, 1.0);
-                let hud = Hud::new(screen, slots, 3, &Layout::new(w, h), &c);
+                let hud = Hud::new(screen, Edges::GAME, slots, 3, &Layout::new(w, h), &c);
                 let (st, view) = (&hud.staging, &hud.view);
                 let at = format!("{slots} on {size}, board {w} x {h}");
                 assert_eq!(st.centers.len(), slots);

@@ -22,6 +22,7 @@ mod slider;
 mod text;
 pub mod tune;
 pub mod version;
+pub mod zoo;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod headless;

@@ -187,6 +187,12 @@ impl Shapes {
         }
     }
 
+    /// The shapes pushed so far, goo aside, as raw bytes: for tests that ask
+    /// whether two frames differ.
+    pub fn bytes(&self) -> &[u8] {
+        bytemuck::cast_slice(&self.instances)
+    }
+
     pub(crate) fn clear_shapes(&mut self) {
         self.instances.clear();
         self.goo_instances.clear();

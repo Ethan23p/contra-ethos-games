@@ -154,7 +154,7 @@ impl BlobApp {
         match (&self.zoo, self.tuner.view == ZOO) {
             (None, true) => {
                 self.pressed = false;
-                self.zoo = Some(Zoo::new(&self.tuner.current));
+                self.zoo = Some(zoo::open(&self.tuner.current));
             }
             (Some(_), false) => self.zoo = None,
             _ => {}

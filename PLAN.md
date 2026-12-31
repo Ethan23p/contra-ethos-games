@@ -99,6 +99,7 @@ The discrete game comes first: it's the cheapest way to prove the spec → code 
 - [x] The next blob waits beside the launcher on its ring (Ethan, 2026-12-28), smaller, instead of a NEXT readout top right, and rolls in on a launch (config group "Next blob").
 - [x] Points and notices off the blobs (Ethan, 2026-12-28): points start and drift away from the field's centre, and the nova's name and the value that left sit a fifth of the screen higher. All tunable; texts are kept whole on the screen and below the readout.
 - [x] Implementation zoo (Ethan, 2026-12-27): a second view of Blob, picked on the config panel's View card. One section per animation, looping every 4.5 s (config group "Implementation zoo": loop, speed, section width) on exactly the panel's current values, with a toggle per effect and Enable all / Disable all. The toggles are the config's own fields, so profiles save and load them (`apps/blob/src/zoo/`).
+- [x] Dice Merge's implementation zoo (Ethan, 2026-12-31): the same page (`engine::zoo`) with nine sections: merge, cascade, weight, fall, drag and drop, rejected drop, rotate, new pieces, values. Each runs a `Table` (`apps/dice/src/table.rs`), the game's own playfield, split from the app for this.
 
 ### 4. Publish
 - [x] Release builds: a 1.25 MB gzipped budget per game that fails the deploy (`web/build.sh`), a loading screen, and a message when WebGPU isn't available or finds no adapter.
@@ -140,6 +141,7 @@ A separate undertaking under the same umbrella. It's plain JS + WGSL today, so j
 - [ ] Ethan's phone pass on the pool schedule, and on a nova of 40 seeds with cooldowns (he'll judge whether piling up needs more).
 - [ ] Ethan's phone pass on the digit padding and largest size. (Settled 2026-12-06: light shadows on dark digits stay at 80%, letter suffixes after T, the score abbreviates past 9 digits.)
 - [ ] Ethan's look through Blob's implementation zoo on his phone: which effects still need a toggle.
+- [ ] Ethan's look through Dice's implementation zoo on his phone: which effects still need a toggle, and whether acceleration and drop settle (off as shipped) are worth switching on.
 
 ## Open decisions
 
@@ -236,3 +238,4 @@ None right now.
 | 2026-12-27 | The zoo has one section per animation with toggles that edit the config, replacing a card per effect. Off sets a value to 0; on brings back what it was, else the selected profile's value, else In-dev's. A tap starts that section's loop over. | Ethan: disable all, then switch on one effect or several, is the intuitive way to compare, and being the config's own values, profiles work with them. |
 | 2026-12-27 | Blob ships part of the flair: freeze frames (0.32 s nova, 0.2 s exclusion), both shakes, 40 droplets for each, the cross-out, shards and the value's name. The nova's flash is off and stays in In-dev with dim, glow, rays, glints and the exclusion's flash. The nova's droplets take the blob's colour instead of gold. Zoo loops are 4.5 s. | Ethan's values from comparing in the zoo. |
 | 2026-12-29 | Blurbs show on the selected card only, with one checkbox to show them all; a group's always shows while it's open. The card just tapped keeps its place on screen when the one before it shuts its blurb. | Ethan's call: keep the panel compact, especially vertically, and flexible rather than limited, so a long blurb wraps and stretches its card. |
+| 2026-12-31 | The zoo's page (scrolling, sections, toggles, loop) lives in `engine::zoo`; each game supplies its sections and playfield through `Exhibit`. A field can name an off value other than 0 (`Schema::off`), so Dice's scales (survivor beat, new piece start) keep their ids and Ethan's saved profiles still load. | Ethan asked for Blob's design in Dice. One page keeps the two alike, and a third game costs only its sections. |

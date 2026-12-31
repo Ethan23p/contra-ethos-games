@@ -5,6 +5,11 @@
 use dice::{Dir, Mode, Rules, Survivor};
 use engine::{Schema, Tunable};
 
+/// The panel's views (`Schema::views`), and where each is in the list.
+const VIEWS: &[&str] = &["Play", "Implementation zoo"];
+pub const PLAY: usize = 0;
+pub const ZOO: usize = 1;
+
 #[derive(Clone, PartialEq)]
 pub struct Config {
     // Modes: each preset's board. Custom's rules are the player's, set in the menu.
@@ -50,16 +55,23 @@ pub struct Config {
     pub speed_up: f32,
     pub build: f32,
     pub ring_ms: f32,
+    pub ring_strength: f32,
     pub ring_travel: f32,
     pub ring_width: f32,
     pub beat_scale: f32,
     // The merged die's pop.
     pub pop_ms: f32,
+    /// How much of the pop's change in size shows.
+    pub pop: f32,
     pub pop_base: f32,
     pub pop_per_impact: f32,
     pub pop_cap: f32,
     pub glow: f32,
+    /// Whether the score a merge gains rises off it.
+    pub merge_points: bool,
     // Dragging.
+    /// The cells a held cluster would land on, lit up: × the usual opacity.
+    pub preview: f32,
     pub lift: f32,
     pub lift_ms: f32,
     pub snap_ms: f32,
@@ -72,10 +84,17 @@ pub struct Config {
     pub die_size: f32,
     pub die_corner: f32,
     pub pip_size: f32,
+    /// Opacities of the shadow under a die and the line around it.
+    pub die_shadow: f32,
+    pub die_outline: f32,
     // Layout, in ems.
     pub board_pad: f32,
     pub staging_min: f32,
     pub slot_pad: f32,
+    // The implementation zoo (`zoo`).
+    pub zoo_loop: f32,
+    pub zoo_speed: f32,
+    pub zoo_card: f32,
 }
 
 impl Default for Config {
@@ -113,14 +132,18 @@ impl Default for Config {
             speed_up: 10.0,
             build: 60.0,
             ring_ms: 380.0,
+            ring_strength: 1.0,
             ring_travel: 5.5,
             ring_width: 0.75,
             beat_scale: 1.1,
             pop_ms: 360.0,
+            pop: 1.0,
             pop_base: 1.15,
             pop_per_impact: 0.09,
             pop_cap: 1.6,
             glow: 2.0,
+            merge_points: true,
+            preview: 1.0,
             lift: 2.0,
             lift_ms: 100.0,
             snap_ms: 440.0,
@@ -132,9 +155,14 @@ impl Default for Config {
             die_size: 0.92,
             die_corner: 0.16,
             pip_size: 0.125,
+            die_shadow: 0.35,
+            die_outline: 0.18,
             board_pad: 0.5,
             staging_min: 10.0,
             slot_pad: 0.25,
+            zoo_loop: 4.5,
+            zoo_speed: 1.0,
+            zoo_card: 19.0,
         }
     }
 }
@@ -146,6 +174,7 @@ impl Tunable for Config {
     const KEY: &'static str = "dice";
 
     fn schema(s: &mut Schema<Self>) {
+        s.views(VIEWS);
         s.group("Modes").int("packed_size", "Packed board (restarts)", "N", 2..=12, |c| &mut c.packed_size).int(
             "stacked_size",
             "Stacked board (restarts)",
@@ -179,17 +208,15 @@ impl Tunable for Config {
         // value, so one ratio caps them all: without it a value-12 piece would
         // take over a second to turn.
         s.group("Weight")
-            .float("mass_exponent", "Heavier dice move slower: time × mass^this", "", -1.0..=2.0, 0.05, |c| {
-                &mut c.mass_exponent
-            })
+            .float("mass_exponent", "Heavier dice move slower", "", -1.0..=2.0, 0.05, |c| &mut c.mass_exponent)
+            .about("A die's times are multiplied by its mass to this power. At 0 every die moves alike.")
             .float("heavy_ratio", "Heaviest dice: at most this much slower", "×", 1.0..=20.0, 0.05, |c| {
                 &mut c.heavy_ratio
             });
         s.group("Gravity (falling dice)")
-            .float("fall_ms", "First cell, value-1 die", "ms", 0.0..=1000.0, 10.0, |c| &mut c.fall_ms)
-            .float("fall_gravity", "Acceleration (0: steady speed)", "cells/s²", 0.0..=400.0, 1.0, |c| {
-                &mut c.fall_gravity
-            });
+            .float("fall_ms", "Fall per cell, value-1 die", "ms", 0.0..=1000.0, 10.0, |c| &mut c.fall_ms)
+            .float("fall_gravity", "Acceleration", "cells/s²", 0.0..=400.0, 1.0, |c| &mut c.fall_gravity)
+            .about("How much a falling die speeds up as it goes. At 0 it keeps the speed of its first cell.");
         s.group("Rotation")
             .float("rotate_ms", "Quarter turn, value-1 piece", "ms", 0.0..=1000.0, 10.0, |c| &mut c.rotate_ms)
             .float("spin_ms", "Single-die spin", "ms", 0.0..=2000.0, 10.0, |c| &mut c.spin_ms);
@@ -200,40 +227,57 @@ impl Tunable for Config {
                 &mut c.settle_beat_ms
             });
         s.group("Merge pulse")
-            .float("beat_ms", "Time between departures", "ms", 10.0..=600.0, 5.0, |c| &mut c.beat_ms)
+            .float("beat_ms", "Time between departures", "ms", 0.0..=600.0, 5.0, |c| &mut c.beat_ms)
             .float("speed_up", "Speed-up per beat", "%", 0.0..=60.0, 1.0, |c| &mut c.speed_up)
             .float("build", "First ring strength", "%", 0.0..=100.0, 5.0, |c| &mut c.build)
             .float("ring_ms", "Ring lifetime", "ms", 40.0..=2000.0, 10.0, |c| &mut c.ring_ms)
+            .float("ring_strength", "Rings", "opacity", 0.0..=2.0, 0.05, |c| &mut c.ring_strength)
             .float("ring_travel", "Ring travel", "u", 0.0..=30.0, 0.25, |c| &mut c.ring_travel)
             .float("ring_width", "Ring width", "u", 0.1..=4.0, 0.05, |c| &mut c.ring_width)
-            .float("beat_scale", "Survivor beat scale", "×", 1.0..=2.0, 0.01, |c| &mut c.beat_scale);
+            .float("beat_scale", "Survivor beat scale", "×", 1.0..=2.0, 0.01, |c| &mut c.beat_scale)
+            .off(1.0);
         s.group("Merge pop")
+            .float("pop", "Pop", "×", 0.0..=3.0, 0.05, |c| &mut c.pop)
             .float("pop_ms", "Pop duration", "ms", 0.0..=2000.0, 10.0, |c| &mut c.pop_ms)
             .float("pop_base", "Pop scale", "×", 0.5..=3.0, 0.05, |c| &mut c.pop_base)
             .float("pop_per_impact", "Pop scale per impact", "×", 0.0..=1.0, 0.01, |c| &mut c.pop_per_impact)
             .float("pop_cap", "Pop scale cap", "×", 1.0..=4.0, 0.05, |c| &mut c.pop_cap)
-            .float("glow", "Pop glow", "u", 0.0..=12.0, 0.25, |c| &mut c.glow);
+            .float("glow", "Pop glow", "u", 0.0..=12.0, 0.25, |c| &mut c.glow)
+            .toggle("merge_points", "Points", |c| &mut c.merge_points);
         s.group("Drag")
+            .float("preview", "Drop preview", "×", 0.0..=3.0, 0.05, |c| &mut c.preview)
             .float("lift", "Lift above finger", "cells", 0.0..=4.0, 0.1, |c| &mut c.lift)
             .float("lift_ms", "Lift duration", "ms", 0.0..=1000.0, 10.0, |c| &mut c.lift_ms)
-            .float("snap_ms", "Snapback time", "ms", 50.0..=2000.0, 10.0, |c| &mut c.snap_ms)
+            .float("snap_ms", "Snapback time", "ms", 0.0..=2000.0, 10.0, |c| &mut c.snap_ms)
             .float("snap_bounce", "Snapback bounce", "", 0.0..=1.0, 0.05, |c| &mut c.snap_bounce)
             .float("shake", "Rejected shake", "u", 0.0..=6.0, 0.1, |c| &mut c.shake)
-            .float("shake_ms", "Shake duration", "ms", 0.0..=1000.0, 10.0, |c| &mut c.shake_ms)
+            .float("shake_ms", "Rejected cells light up for", "ms", 0.0..=1000.0, 10.0, |c| &mut c.shake_ms)
             .float("entrance_scale", "New piece start scale", "×", 0.0..=2.0, 0.01, |c| &mut c.entrance_scale)
+            .off(1.0)
             .float("entrance_ms", "New piece entrance", "ms", 0.0..=1000.0, 10.0, |c| &mut c.entrance_ms);
         s.group("Look")
             .float("die_size", "Die size", "× cell", 0.5..=1.0, 0.01, |c| &mut c.die_size)
             .float("die_corner", "Die corner", "× die", 0.0..=0.5, 0.01, |c| &mut c.die_corner)
-            .float("pip_size", "Pip size", "× die", 0.05..=0.3, 0.005, |c| &mut c.pip_size);
+            .float("pip_size", "Pip size", "× die", 0.05..=0.3, 0.005, |c| &mut c.pip_size)
+            .float("die_shadow", "Die shadow", "opacity", 0.0..=1.0, 0.01, |c| &mut c.die_shadow)
+            .float("die_outline", "Die outline", "opacity", 0.0..=1.0, 0.01, |c| &mut c.die_outline);
         s.group("Layout")
             .float("board_pad", "Board side padding", "em", 0.0..=6.0, 0.25, |c| &mut c.board_pad)
             .float("staging_min", "Staging height, at least", "em", 0.0..=30.0, 0.5, |c| &mut c.staging_min)
             .float("slot_pad", "Padding around a staged cluster", "em", 0.0..=6.0, 0.25, |c| &mut c.slot_pad);
+        s.group("Implementation zoo")
+            .float("zoo_loop", "Restart every", "s", 0.5..=60.0, 0.5, |c| &mut c.zoo_loop)
+            .float("zoo_speed", "Speed", "×", 0.02..=8.0, 0.01, |c| &mut c.zoo_speed)
+            .float("zoo_card", "Section width at least", "em", 5.0..=60.0, 0.5, |c| &mut c.zoo_card);
     }
 }
 
 impl Config {
+    /// What the zoo's toggles switch on for effects that ship off.
+    pub fn spare() -> Self {
+        Self { fall_gravity: 60.0, place_ms: 140.0, ..Self::default() }
+    }
+
     /// The rules for a game in `mode`: the mode's board, gravity, largest
     /// cluster and (for Custom) merge threshold, and everything else shared.
     pub fn rules(&self, mode: Mode, custom: &Custom) -> Rules {

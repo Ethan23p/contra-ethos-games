@@ -86,6 +86,8 @@ pub struct Field<C> {
     pub unit: &'static str,
     /// Its blurb, or empty; see [`Schema::about`].
     pub about: &'static str,
+    /// The value that means no effect; see [`Schema::off`].
+    pub off: f64,
     pub control: Control<C>,
 }
 
@@ -97,6 +99,10 @@ impl<C> Field<C> {
             Control::Toggle { get } => *get(c) as u8 as f64,
             Control::Choice { get, .. } => *get(c) as f64,
         }
+    }
+
+    fn is_on(&self, c: &mut C) -> bool {
+        self.get(c) != self.off
     }
 
     /// The slider's scale, for the fields that have one.
@@ -222,6 +228,14 @@ impl<C> Schema<C> {
         self
     }
 
+    /// The value at which the field declared just before it has no effect, when
+    /// that isn't 0 (a scale does nothing at 1): what a game's own toggle for it
+    /// goes to.
+    pub fn off(&mut self, value: f64) -> &mut Self {
+        self.fields.last_mut().expect("a field").off = value;
+        self
+    }
+
     pub fn float(
         &mut self,
         id: &'static str,
@@ -281,7 +295,7 @@ impl<C> Schema<C> {
     }
 
     fn push(&mut self, id: &'static str, label: &'static str, unit: &'static str, control: Control<C>) -> &mut Self {
-        self.fields.push(Field { id, group: self.group, label, unit, about: "", control });
+        self.fields.push(Field { id, group: self.group, label, unit, about: "", off: 0.0, control });
         self.last = Last::Field;
         self
     }
@@ -457,14 +471,15 @@ impl<C: Tunable> Tuner<C> {
         self.fields[self.index(id)].label
     }
 
-    /// Whether the field `id` is on, or for a number, anything but 0.
+    /// Whether the field `id` is on, or for a number, anything but its off
+    /// value (0, unless [`Schema::off`] says otherwise).
     pub fn is_on(&mut self, id: &str) -> bool {
         let i = self.index(id);
-        self.fields[i].get(&mut self.current) != 0.0
+        self.fields[i].is_on(&mut self.current)
     }
 
     /// Turns fields on or off as a hand on their cards would, for a game's own
-    /// toggles. A number goes to 0, and comes back to what it was; if it
+    /// toggles. A number goes to its off value, and comes back to what it was; if it
     /// wasn't on before, to the selected profile's value, or else `spare`'s.
     pub fn switch(&mut self, ids: &[&str], on: bool, spare: &C) {
         let mut spare = spare.clone();
@@ -473,18 +488,18 @@ impl<C: Tunable> Tuner<C> {
         for id in ids {
             let i = self.index(id);
             let field = &self.fields[i];
-            let was = field.get(&mut self.current);
-            if (was != 0.0) == on {
+            if field.is_on(&mut self.current) == on {
                 continue;
             }
+            let was = field.get(&mut self.current);
             let to = if on {
-                let before = self.switched.iter().find(|(id, _)| *id == field.id).map_or(0.0, |(_, v)| *v);
+                let before = self.switched.iter().find(|(id, _)| *id == field.id).map_or(field.off, |(_, v)| *v);
                 let theirs = field.get(&mut self.profiles[self.selected].values);
-                [before, theirs, field.get(&mut spare)].into_iter().find(|v| *v != 0.0).unwrap_or(0.0)
+                [before, theirs, field.get(&mut spare)].into_iter().find(|v| *v != field.off).unwrap_or(field.off)
             } else {
                 self.switched.retain(|(id, _)| *id != field.id);
                 self.switched.push((field.id, was));
-                0.0
+                field.off
             };
             field.set(&mut self.current, to);
             changed = true;
@@ -1768,6 +1783,18 @@ mod tests {
         t.current.speed = 0.0;
         t.switch(&["speed"], true, &spare);
         assert_eq!(t.current.speed, Config::default().speed, "a loaded profile's own value, not one from before");
+    }
+
+    #[test]
+    fn switching_goes_to_the_off_value() {
+        let mut t = Tuner::<Config>::unsaved();
+        let i = t.index("size");
+        t.fields[i].off = 4.0;
+        assert!(t.is_on("size"));
+        t.switch(&["size"], false, &Config::default());
+        assert!(!t.is_on("size") && t.current.size == 4);
+        t.switch(&["size"], true, &Config::default());
+        assert_eq!(t.current.size, 5);
     }
 
     #[test]
