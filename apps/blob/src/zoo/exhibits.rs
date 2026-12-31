@@ -19,7 +19,7 @@ pub struct Exhibit {
     /// What else about the config it needs, for its moment to happen.
     tweak: fn(&mut Config),
     /// The field it starts from.
-    start: fn(&Config) -> Stage,
+    pub start: fn(&Config) -> Stage,
     /// What happens to it on the way, from one time to another, s.
     pub play: fn(&mut Stage, &Config, f32, f32),
 }
@@ -40,10 +40,6 @@ impl Exhibit {
         let mut c = current.clone();
         (self.tweak)(&mut c);
         c
-    }
-
-    pub fn stage(&self, current: &Config) -> Stage {
-        (self.start)(&self.config(current))
     }
 
     /// How far from the centre the field shows, in the field's units.
